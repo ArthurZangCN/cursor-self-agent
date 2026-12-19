@@ -1,0 +1,12 @@
+/dist/
+/bridge-server
+/bridge-node
+*.ipa
+
+core/.build/
+ios/.build/
+ios/.swiftpm/
+ios/.bsp/
+ios/xtool/
+*.xcuserdata
+.DS_Store

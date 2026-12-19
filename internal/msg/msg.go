@@ -1,0 +1,79 @@
+package msg
+
+// Envelope is one websocket message between the phone, the relay, and the node.
+type Envelope struct {
+	Type        string      `json:"type"`
+	Role        string      `json:"role,omitempty"`
+	CLI         string      `json:"cli,omitempty"`
+	CLIDetail   string      `json:"cliDetail,omitempty"`
+	Workspaces  []Workspace `json:"workspaces,omitempty"`
+	Sessions    []Session   `json:"sessions,omitempty"`
+	Models      []Model     `json:"models,omitempty"`
+	Event       *Event      `json:"event,omitempty"`
+	Events      []Event     `json:"events,omitempty"`
+	SessionID   string      `json:"sessionId,omitempty"`
+	WorkspaceID string      `json:"workspaceId,omitempty"`
+	Before      string      `json:"before,omitempty"`
+	HasMore     bool        `json:"hasMore,omitempty"`
+	RequestID   string      `json:"requestId,omitempty"`
+	Command     string      `json:"command,omitempty"`
+	Prompt      string      `json:"prompt,omitempty"`
+	Mode        string      `json:"mode,omitempty"`
+	Model       string      `json:"model,omitempty"`
+	Parameters  []Parameter `json:"parameters,omitempty"`
+	Modes       []string    `json:"modes,omitempty"`
+	Node        *bool       `json:"node,omitempty"`
+	Force       bool        `json:"force,omitempty"`
+	Limit       int         `json:"limit,omitempty"`
+	OK          bool        `json:"ok,omitempty"`
+	Detail      string      `json:"detail,omitempty"`
+}
+
+type Workspace struct {
+	ID           string `json:"id"`
+	Path         string `json:"path"`
+	Name         string `json:"name"`
+	SessionCount int    `json:"sessionCount,omitempty"`
+}
+
+type Session struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspaceId"`
+	Title       string `json:"title"`
+	Status      string `json:"status"`
+	UpdatedAt   int64  `json:"updatedAt"`
+	Model       string `json:"model,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Source      string `json:"source,omitempty"`
+}
+
+type Event struct {
+	ID        string `json:"id"`
+	SessionID string `json:"sessionId"`
+	Kind      string `json:"kind"`
+	Text      string `json:"text"`
+	At        int64  `json:"at"`
+}
+
+type Model struct {
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	Parameters []Parameter `json:"parameters,omitempty"`
+}
+
+// Parameter is one editable selector on a Cursor model, such as fast.
+type Parameter struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name,omitempty"`
+	Value   string   `json:"value"`
+	Options []string `json:"options,omitempty"`
+}
+
+// Result is encoded separately so ok:false is not dropped.
+type Result struct {
+	Type      string `json:"type"`
+	RequestID string `json:"requestId"`
+	OK        bool   `json:"ok"`
+	SessionID string `json:"sessionId,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+}

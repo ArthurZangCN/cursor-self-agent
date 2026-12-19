@@ -1,0 +1,153 @@
+package daemon
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"wslbridge/internal/scan"
+)
+
+// History reads the daemon session store. The IDE jsonl often lags behind
+// a turn that was started through SendMessage.
+func History(sessionID string, now time.Time) (scan.Transcript, error) {
+	return HistoryTail(sessionID, now, 0)
+}
+
+// HistoryTail reads only the newest prompts. limit <= 0 means the whole store.
+// Live phone updates use a short tail so a large session is not dumped every second.
+func HistoryTail(sessionID string, now time.Time, limit int) (scan.Transcript, error) {
+	dir := filepath.Join(SessionsDir(), sessionID)
+	dbPath := filepath.Join(dir, "session.sqlite")
+	if _, err := os.Stat(dbPath); err != nil {
+		return scan.Transcript{}, err
+	}
+	rows, err := promptBlobs(dbPath, limit)
+	if err != nil {
+		return scan.Transcript{}, err
+	}
+	var lines []string
+	for _, blob := range rows {
+		line, ok := jsonlLine(blob)
+		if !ok {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	mod := StoreModTime(sessionID)
+	if mod.IsZero() {
+		mod = now
+	}
+	tr := scan.ParseJSONL([]byte(strings.Join(lines, "\n")), sessionID, mod, now)
+	if title := sessionTitle(dir); title != "" {
+		tr.Title = title
+	}
+	return tr, nil
+}
+
+func promptBlobs(dbPath string, limit int) ([][]byte, error) {
+	promptSQL := "select key, value from cursorDiskKV where key like 'agentHost:prompt:%' order by key"
+	if limit > 0 {
+		promptSQL = fmt.Sprintf("select key, value from (select key, value from cursorDiskKV where key like 'agentHost:prompt:%%' order by key desc limit %d) order by key", limit)
+	}
+	query := "select hex(p.value), hex(b.value) from (" + promptSQL + ") p join cursorDiskKV b on b.key = 'agentKv:blob:' || lower(hex(p.value)) order by p.key;"
+	lines, err := sqliteLines(dbPath, query)
+	if err != nil {
+		return nil, err
+	}
+	var out [][]byte
+	for _, line := range lines {
+		_, blobHex, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		blob, err := hex.DecodeString(blobHex)
+		if err != nil || len(blob) == 0 {
+			continue
+		}
+		out = append(out, blob)
+	}
+	return out, nil
+}
+
+func sqliteLines(dbPath, query string) ([]string, error) {
+	bin, err := exec.LookPath("sqlite3")
+	if err != nil {
+		return nil, fmt.Errorf("sqlite3 is required to read daemon sessions")
+	}
+	cmd := exec.Command(bin, "-readonly", "-separator", "\t", dbPath, query)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("sqlite3: %v %s", err, strings.TrimSpace(string(out)))
+	}
+	var lines []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines, nil
+}
+
+func sessionTitle(dir string) string {
+	raw, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	if err != nil {
+		return ""
+	}
+	var meta struct {
+		Title string `json:"title"`
+	}
+	if json.Unmarshal(raw, &meta) != nil {
+		return ""
+	}
+	return strings.TrimSpace(meta.Title)
+}
+
+func jsonlLine(blob []byte) (string, bool) {
+	text := strings.TrimSpace(string(blob))
+	if !strings.HasPrefix(text, "{") {
+		return "", false
+	}
+	var raw map[string]any
+	if json.Unmarshal([]byte(text), &raw) != nil {
+		return "", false
+	}
+	role, _ := raw["role"].(string)
+	if role != "user" && role != "assistant" && role != "tool" {
+		return "", false
+	}
+	if _, ok := raw["message"]; !ok {
+		raw["message"] = map[string]any{"content": raw["content"]}
+	}
+	out, err := json.Marshal(raw)
+	if err != nil {
+		return "", false
+	}
+	return string(out), true
+}
+
+// HasStore reports whether this session has a daemon sqlite store.
+func HasStore(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(SessionsDir(), sessionID, "session.sqlite"))
+	return err == nil
+}
+
+func StoreModTime(sessionID string) time.Time {
+	dbPath := filepath.Join(SessionsDir(), sessionID, "session.sqlite")
+	mod := time.Time{}
+	if info, err := os.Stat(dbPath); err == nil {
+		mod = info.ModTime()
+	}
+	if wal, err := os.Stat(dbPath + "-wal"); err == nil && wal.ModTime().After(mod) {
+		mod = wal.ModTime()
+	}
+	return mod
+}

@@ -1,0 +1,697 @@
+import BridgeCore
+import SwiftUI
+import UIKit
+
+struct RootView: View {
+    @EnvironmentObject private var model: BridgeModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if model.showConnect || model.profiles.isEmpty {
+                    ConnectView()
+                } else {
+                    WorkspaceList()
+                }
+            }
+        }
+        .themedScreen()
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                ConnectionKeepAlive.endBackgroundWindow()
+                model.ensureConnected()
+                model.refreshSavedStatus()
+            case .background:
+                ConnectionKeepAlive.start()
+                ConnectionKeepAlive.beginBackgroundWindow()
+            default:
+                break
+            }
+        }
+    }
+}
+
+struct ConnectView: View {
+    @EnvironmentObject private var model: BridgeModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Cursor 会话")
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(Theme.text)
+                    Text("连上自己的中继后，就能在手机里打开并继续电脑上的会话。")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.muted)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    field("名称，可空", text: $model.profileName)
+                    field("ws://relay.example:8080/v1/ws", text: $model.server)
+                    SecureField("中继口令", text: $model.token)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(Theme.text)
+                    Button {
+                        model.connect()
+                    } label: {
+                        Text("保存并连接")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.server.trimmingCharacters(in: .whitespaces).isEmpty || model.token.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Text(model.relayOnline ? model.liveStatus : model.status)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.muted)
+                }
+                .padding(16)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                if !model.profiles.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("已保存")
+                            .font(.headline)
+                            .foregroundStyle(Theme.text)
+                        ForEach(model.profiles) { profile in
+                            Button {
+                                model.select(profile)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(profile.name).foregroundStyle(Theme.text)
+                                        Text(profile.url).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                                        Text(model.savedStatus[profile.id] ?? "正在检查")
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.faint)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .foregroundStyle(Theme.faint)
+                                }
+                                .padding(12)
+                                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .contextMenu {
+                                Button("删除", role: .destructive) { model.delete(profile) }
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+
+                Text("口令是你自己中继的登录口令，不是 Cursor 账号。没有 TLS 就用 ws://，公网请用 wss://。")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.faint)
+            }
+            .padding(20)
+        }
+        .navigationTitle("连接")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { model.refreshSavedStatus() }
+    }
+
+    private func field(_ placeholder: String, text: Binding<String>) -> some View {
+        TextField(placeholder, text: text)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .padding(12)
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .foregroundStyle(Theme.text)
+    }
+}
+
+struct WorkspaceList: View {
+    @EnvironmentObject private var model: BridgeModel
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 10) {
+                if model.workspaces.isEmpty {
+                    VStack(spacing: 8) {
+                        Text(model.connected ? "还没有看到工作区" : "正在连接")
+                            .font(.headline)
+                            .foregroundStyle(Theme.text)
+                        Text(model.liveStatus)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 80)
+                }
+                ForEach(model.workspaces) { workspace in
+                    NavigationLink {
+                        SessionList(workspace: workspace)
+                    } label: {
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Theme.accent.opacity(0.18))
+                                .frame(width: 42, height: 42)
+                                .overlay(Image(systemName: "folder.fill").foregroundStyle(Theme.accent))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(workspace.name)
+                                    .font(.headline)
+                                    .foregroundStyle(Theme.text)
+                                Text(workspace.path.isEmpty ? workspace.id : workspace.path)
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.muted)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Text("\(workspace.sessionCount ?? model.sessions(in: workspace.id).count)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.muted)
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(Theme.faint)
+                        }
+                        .padding(14)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .navigationTitle("工作区")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("连接") { model.showConnect = true }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("刷新") { model.refresh() }
+            }
+        }
+        .onAppear { model.checkUpdate() }
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.liveStatus)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text)
+                if model.lastResult.contains("授权") || model.lastResult.contains("重新登录") || model.lastResult.contains("这台手机") {
+                    Text(model.lastResult)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.warn)
+                }
+                if let updateURL = model.updateURL {
+                    Button(model.updateNote.isEmpty ? "有新版本" : model.updateNote) {
+                        UIApplication.shared.open(updateURL)
+                    }
+                    .font(.footnote)
+                }
+                if model.cli == "logged_out" {
+                    Text(model.cliDetail)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.warn)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background((model.nodeOnline == false || !model.relayOnline) ? Theme.warn.opacity(0.16) : Theme.ok.opacity(0.12))
+        }
+    }
+}
+
+struct SessionList: View {
+    @EnvironmentObject private var model: BridgeModel
+    let workspace: WorkspaceItem
+    @State private var compose = false
+    @State private var openSession: String?
+
+    var body: some View {
+        let current = model.workspaces.first { $0.id == workspace.id } ?? workspace
+        let rows = model.sessions(in: workspace.id)
+        let total = current.sessionCount ?? rows.count
+        ScrollView {
+            VStack(spacing: 10) {
+                if rows.isEmpty {
+                    Text("这个工作区还没有会话")
+                        .foregroundStyle(Theme.muted)
+                        .padding(.top, 60)
+                }
+                ForEach(rows) { session in
+                    Button {
+                        openSession = session.id
+                    } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .top) {
+                                Text(session.title.isEmpty ? "未命名会话" : session.title)
+                                    .font(.headline)
+                                    .foregroundStyle(Theme.text)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Spacer()
+                                StatusChip(text: statusTitle(session.status), tone: statusTone(session.status))
+                            }
+                            HStack {
+                                Text([session.mode, session.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.muted)
+                                Spacer()
+                                TimelineView(.periodic(from: .now, by: 30)) { _ in
+                                    Text(sessionAge(session.updatedAt))
+                                        .font(.caption2)
+                                        .foregroundStyle(Theme.faint)
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+                if rows.count < total {
+                    Button("更多") {
+                        model.moreSessions(workspace.id, limit: rows.count + 10)
+                    }
+                    .foregroundStyle(Theme.accent)
+                    .padding(.vertical, 8)
+                }
+            }
+            .padding(16)
+        }
+        .navigationTitle(workspace.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("刷新") { model.refresh() }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("新建") { compose = true }
+            }
+        }
+        .sheet(isPresented: $compose) {
+            ComposeSheet(workspaceID: workspace.id, sessionID: nil)
+        }
+        .navigationDestination(item: $openSession) { sessionID in
+            SessionDetail(sessionID: sessionID, workspaceID: workspace.id)
+        }
+        .onAppear { model.refresh() }
+    }
+
+    private func statusTitle(_ status: String) -> String {
+        switch status {
+        case "running": return "处理中"
+        case "error": return "失败"
+        default: return "空闲"
+        }
+    }
+
+    private func statusTone(_ status: String) -> Color {
+        switch status {
+        case "running": return Theme.ok
+        case "error": return Theme.danger
+        default: return Theme.muted
+        }
+    }
+
+    private func sessionAge(_ ms: Int64) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+        let delta = max(0, Date().timeIntervalSince(date))
+        if delta < 60 { return "刚刚" }
+        if delta < 3600 { return "\(Int(delta / 60))分钟前" }
+        if delta < 86400 { return "\(Int(delta / 3600))小时前" }
+        if delta < 86400 * 7 { return "\(Int(delta / 86400))天前" }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "M/d"
+        return fmt.string(from: date)
+    }
+}
+
+struct SessionDetail: View {
+    @EnvironmentObject private var model: BridgeModel
+    let sessionID: String
+    let workspaceID: String
+    @State private var draft = ""
+    @State private var mode = "agent"
+    @State private var modelID = ""
+    @State private var parameterValues: [String: String] = [:]
+    @State private var force = false
+    @State private var stickToBottom = true
+    @State private var landed = false
+    @State private var loadingOlder = false
+    @State private var holdID: String?
+    @FocusState private var inputFocused: Bool
+
+    var body: some View {
+        let lines = model.events[sessionID] ?? []
+        let blocks = transcriptBlocks(lines)
+        let running = model.sessions.first { $0.id == sessionID }?.status == "running"
+        let title = model.sessions.first { $0.id == sessionID }?.title ?? "会话"
+        VStack(spacing: 0) {
+            if model.hasMore(sessionID) {
+                Button(loadingOlder ? "正在读取更早的内容" : "更早") {
+                    loadOlder(lines)
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.accent)
+                .disabled(loadingOlder || lines.first == nil)
+                .padding(.vertical, 8)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if lines.isEmpty {
+                        Text(emptyTitle)
+                            .foregroundStyle(Theme.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding()
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(blocks) { block in
+                            TranscriptBlockView(block: block)
+                                .id(block.id)
+                        }
+                        Color.clear.frame(height: 1).id("bottom")
+                    }
+                    .padding(16)
+                }
+                .defaultScrollAnchor(.bottom)
+                .scrollDismissesKeyboard(.interactively)
+                .onAppear {
+                    modelID = ""
+                    parameterValues = [:]
+                    model.watch(sessionID)
+                    model.refreshModels()
+                    scrollToBottom(proxy, animated: false)
+                    inputFocused = true
+                }
+                .task(id: sessionID) {
+                    var tries = 0
+                    while !Task.isCancelled && tries < 15 {
+                        if !(model.events[sessionID] ?? []).isEmpty || model.historyLoaded(sessionID) {
+                            scrollToBottom(proxy, animated: false)
+                            landed = true
+                            return
+                        }
+                        model.watch(sessionID)
+                        tries += 1
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    }
+                }
+                .onChange(of: model.connected) { _, isUp in
+                    if isUp {
+                        model.watch(sessionID)
+                    }
+                }
+                .onChange(of: lines.last?.id) { _, _ in
+                    if stickToBottom {
+                        scrollToBottom(proxy, animated: false)
+                        landed = true
+                    }
+                }
+                .onChange(of: lines.last?.text) { _, _ in
+                    if stickToBottom {
+                        scrollToBottom(proxy, animated: false)
+                    }
+                }
+                .onChange(of: model.historyTick) { _, _ in
+                    loadingOlder = false
+                    if stickToBottom {
+                        scrollToBottom(proxy, animated: false)
+                        landed = true
+                    } else if let holdID {
+                        proxy.scrollTo(holdID, anchor: .top)
+                        self.holdID = nil
+                    }
+                }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 12).onChanged { value in
+                        if landed && value.translation.height > 24 {
+                            stickToBottom = false
+                        }
+                    }
+                )
+                .overlay(alignment: .bottomTrailing) {
+                    if !stickToBottom {
+                        Button("底部") {
+                            stickToBottom = true
+                            scrollToBottom(proxy, animated: true)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .padding()
+                    }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    composer(running: running, proxy: proxy)
+                }
+            }
+        }
+        .background(Theme.bg)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("刷新") {
+                    model.refresh()
+                    model.watch(sessionID)
+                }
+            }
+        }
+    }
+
+    private func composer(running: Bool, proxy: ScrollViewProxy) -> some View {
+        VStack(spacing: 8) {
+            if !model.lastResult.isEmpty && model.lastResult != "模型列表已更新" {
+                Text(model.lastResult)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(running ? "引导当前这轮" : "在这个会话里继续", text: $draft, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused($inputFocused)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .foregroundStyle(Theme.text)
+                Button {
+                    send(proxy)
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Theme.faint : Theme.accent)
+                }
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel(running ? "引导" : "发送")
+            }
+            ComposerBar(mode: $mode, modelID: $modelID, parameterValues: $parameterValues)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Theme.panel.opacity(0.98))
+        .overlay(alignment: .top) { Theme.line.frame(height: 1) }
+    }
+
+    private var emptyTitle: String {
+        if model.historyLoaded(sessionID) {
+            return "这份会话没有可读内容"
+        }
+        return model.connected ? "正在读取会话内容" : "正在连接"
+    }
+
+    private func loadOlder(_ lines: [AgentEvent]) {
+        guard !loadingOlder, let first = lines.first?.id else { return }
+        loadingOlder = true
+        stickToBottom = false
+        holdID = first
+        model.loadOlder(sessionID, before: first)
+    }
+
+    private func send(_ proxy: ScrollViewProxy) {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        model.sendPrompt(
+            workspaceID: workspaceID,
+            sessionID: sessionID,
+            prompt: text,
+            mode: mode,
+            model: modelID,
+            force: force,
+            parameters: parameterPayload(modelID: modelID, values: parameterValues, models: model.models)
+        )
+        draft = ""
+        stickToBottom = true
+        scrollToBottom(proxy, animated: true)
+        inputFocused = true
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool) {
+        DispatchQueue.main.async {
+            if animated {
+                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            } else {
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+        }
+        if !animated {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+        }
+    }
+}
+
+struct ComposeSheet: View {
+    @EnvironmentObject private var model: BridgeModel
+    @Environment(\.dismiss) private var dismiss
+    let workspaceID: String
+    let sessionID: String?
+
+    @State private var prompt = ""
+    @State private var mode = "agent"
+    @State private var modelID = ""
+    @State private var parameterValues: [String: String] = [:]
+    @State private var force = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                TextEditor(text: $prompt)
+                    .scrollContentBackground(.hidden)
+                    .padding(10)
+                    .frame(minHeight: 140)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(Theme.text)
+                ComposerBar(mode: $mode, modelID: $modelID, parameterValues: $parameterValues)
+                Toggle("自动批准命令", isOn: $force)
+                    .foregroundStyle(Theme.text)
+                Text("新会话会在这台电脑上创建。空闲会话里直接输入，就会在原会话继续执行。")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
+                Spacer()
+            }
+            .padding(16)
+            .background(Theme.bg)
+            .navigationTitle(sessionID == nil ? "新建会话" : "追加")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("发送") { submit() }
+                        .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear { model.refreshModels() }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func submit() {
+        model.sendPrompt(
+            workspaceID: workspaceID,
+            sessionID: sessionID,
+            prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+            mode: mode,
+            model: modelID,
+            force: force,
+            parameters: parameterPayload(modelID: modelID, values: parameterValues, models: model.models)
+        )
+        dismiss()
+    }
+}
+
+private struct ComposerBar: View {
+    @EnvironmentObject private var model: BridgeModel
+    @Binding var mode: String
+    @Binding var modelID: String
+    @Binding var parameterValues: [String: String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Menu {
+                    modeButton("agent")
+                    modeButton("plan")
+                    modeButton("debug")
+                    modeButton("ask")
+                } label: {
+                    PillLabel(title: BridgeModel.modeTitle(mode))
+                }
+                Menu {
+                    Button("当前默认") { selectModel("") }
+                    ForEach(model.models) { item in
+                        Button(item.name) { selectModel(item.id) }
+                    }
+                } label: {
+                    PillLabel(title: modelTitle)
+                }
+            }
+            if !parameters.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(selectedParameters) { param in
+                            Menu {
+                                ForEach(param.options ?? [param.value], id: \.self) { option in
+                                    Button(optionLabel(param, option)) {
+                                        parameterValues[param.id] = option
+                                    }
+                                }
+                            } label: {
+                                PillLabel(title: "\(param.name.isEmpty ? param.id : param.name) · \(optionLabel(param, parameterValues[param.id] ?? param.value))")
+                            }
+                        }
+                    }
+                }
+            }
+            if let note = model.unsupported(mode) {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(Theme.warn)
+            }
+        }
+        .onAppear { fillDefaults() }
+        .onChange(of: modelID) { _, _ in fillDefaults() }
+    }
+
+    private var modelTitle: String {
+        if modelID.isEmpty { return "当前默认" }
+        return model.models.first { $0.id == modelID }?.name ?? modelID
+    }
+
+    private var selectedParameters: [ModelParameter] {
+        model.models.first { $0.id == modelID }?.parameters ?? []
+    }
+
+    private var parameters: [ModelParameter] { selectedParameters }
+
+    private func modeButton(_ value: String) -> some View {
+        Button(BridgeModel.modeTitle(value)) { mode = value }
+    }
+
+    private func selectModel(_ id: String) {
+        modelID = id
+        fillDefaults()
+    }
+
+    private func fillDefaults() {
+        var next: [String: String] = [:]
+        for param in selectedParameters {
+            next[param.id] = parameterValues[param.id] ?? param.value
+        }
+        parameterValues = next
+    }
+
+    private func optionLabel(_ param: ModelParameter, _ option: String) -> String {
+        if param.id == "fast" {
+            return option == "true" ? "快速" : "标准"
+        }
+        return option
+    }
+}
+
+private func parameterPayload(modelID: String, values: [String: String], models: [ModelChoice]) -> [[String: String]] {
+    guard !modelID.isEmpty, let params = models.first(where: { $0.id == modelID })?.parameters else { return [] }
+    return params.map { param in
+        ["id": param.id, "value": values[param.id] ?? param.value]
+    }
+}
