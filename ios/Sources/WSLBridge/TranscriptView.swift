@@ -49,42 +49,42 @@ private struct EventRow: View {
         switch line.kind {
         case "user":
             HStack {
-                Spacer(minLength: 36)
+                Spacer(minLength: 40)
                 MarkdownBody(text: line.text)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(Theme.user, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Theme.user, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         case "thought":
             DisclosureGroup {
                 Text(line.text)
-                    .font(.footnote)
+                    .font(Theme.meta)
                     .foregroundStyle(Theme.muted)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } label: {
                 Label("思考", systemImage: "brain")
-                    .font(.caption.weight(.medium))
+                    .font(Theme.tiny.weight(.medium))
                     .foregroundStyle(Theme.faint)
             }
-            .padding(10)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(8)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         case "error":
             Text(line.text)
-                .font(.footnote)
+                .font(Theme.meta)
                 .foregroundStyle(Theme.danger)
                 .textSelection(.enabled)
-                .padding(10)
+                .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.danger.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Theme.danger.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         case "status":
             Text(line.text)
-                .font(.caption)
+                .font(Theme.tiny)
                 .foregroundStyle(Theme.faint)
                 .frame(maxWidth: .infinity, alignment: .leading)
         default:
             MarkdownBody(text: line.text)
-                .padding(.vertical, 2)
+                .padding(.vertical, 1)
         }
     }
 }
@@ -94,26 +94,26 @@ private struct ToolGroupView: View {
 
     var body: some View {
         DisclosureGroup {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(lines) { line in
                     ToolLine(text: line.text)
                 }
             }
             .padding(.top, 4)
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: "wrench.and.screwdriver")
-                    .font(.caption)
+                    .font(Theme.tiny)
                 Text(title)
-                    .font(.caption.weight(.medium))
+                    .font(Theme.tiny.weight(.medium))
                     .lineLimit(1)
             }
             .foregroundStyle(Theme.muted)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Theme.tool, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.line, lineWidth: 1))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Theme.tool, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.line, lineWidth: 1))
     }
 
     private var title: String {
@@ -128,13 +128,13 @@ private struct ToolLine: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(toolTitle(text))
-                .font(.caption.weight(.semibold))
+                .font(Theme.tiny.weight(.semibold))
                 .foregroundStyle(Theme.accent)
             if let detail = toolDetail(text) {
                 Text(detail)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Theme.muted)
                     .textSelection(.enabled)
             }
@@ -158,21 +158,21 @@ struct MarkdownBody: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(markdownBlocks(text).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .code(let code):
                     ScrollView(.horizontal, showsIndicators: false) {
                         Text(code)
-                            .font(.system(.footnote, design: .monospaced))
+                            .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(Theme.text)
                             .textSelection(.enabled)
-                            .padding(10)
+                            .padding(8)
                     }
-                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 case .prose(let prose):
                     Text(markdownAttributed(prose))
-                        .font(.body)
+                        .font(Theme.body)
                         .foregroundStyle(Theme.text)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -38,79 +38,83 @@ struct ConnectView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Cursor 会话")
-                        .font(.largeTitle.bold())
+                        .font(Theme.screen)
                         .foregroundStyle(Theme.text)
                     Text("连上自己的中继后，就能在手机里打开并继续电脑上的会话。")
-                        .font(.subheadline)
+                        .font(Theme.meta)
                         .foregroundStyle(Theme.muted)
                 }
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     field("名称，可空", text: $model.profileName)
                     field("ws://relay.example:8080/v1/ws", text: $model.server)
                     SecureField("中继口令", text: $model.token)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .padding(12)
-                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .font(Theme.body)
+                        .padding(10)
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .foregroundStyle(Theme.text)
                     Button {
                         model.connect()
                     } label: {
                         Text("保存并连接")
-                            .font(.headline)
+                            .font(Theme.row)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
+                            .padding(.vertical, 10)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.server.trimmingCharacters(in: .whitespaces).isEmpty || model.token.trimmingCharacters(in: .whitespaces).isEmpty)
                     Text(model.relayOnline ? model.liveStatus : model.status)
-                        .font(.footnote)
+                        .font(Theme.meta)
                         .foregroundStyle(Theme.muted)
                 }
-                .padding(16)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(12)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 if !model.profiles.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("已保存")
-                            .font(.headline)
+                            .font(Theme.row)
                             .foregroundStyle(Theme.text)
                         ForEach(model.profiles) { profile in
                             Button {
                                 model.select(profile)
                             } label: {
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(profile.name).foregroundStyle(Theme.text)
-                                        Text(profile.url).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(profile.name)
+                                            .font(Theme.body)
+                                            .foregroundStyle(Theme.text)
+                                        Text(profile.url).font(Theme.tiny).foregroundStyle(Theme.muted).lineLimit(1)
                                         Text(model.savedStatus[profile.id] ?? "正在检查")
-                                            .font(.caption)
+                                            .font(Theme.tiny)
                                             .foregroundStyle(Theme.faint)
                                     }
                                     Spacer()
                                     Image(systemName: "chevron.right")
+                                        .font(Theme.tiny)
                                         .foregroundStyle(Theme.faint)
                                 }
-                                .padding(12)
-                                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .padding(10)
+                                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .contextMenu {
                                 Button("删除", role: .destructive) { model.delete(profile) }
                             }
                         }
                     }
-                    .padding(16)
-                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(12)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
 
                 Text("口令是你自己中继的登录口令，不是 Cursor 账号。没有 TLS 就用 ws://，公网请用 wss://。")
-                    .font(.footnote)
+                    .font(Theme.tiny)
                     .foregroundStyle(Theme.faint)
             }
-            .padding(20)
+            .padding(16)
         }
         .navigationTitle("连接")
         .navigationBarTitleDisplayMode(.inline)
@@ -121,8 +125,9 @@ struct ConnectView: View {
         TextField(placeholder, text: text)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .padding(12)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .font(Theme.body)
+            .padding(10)
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .foregroundStyle(Theme.text)
     }
 }
@@ -132,51 +137,56 @@ struct WorkspaceList: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 10) {
+            LazyVStack(spacing: 8) {
                 if model.workspaces.isEmpty {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
                         Text(model.connected ? "还没有看到工作区" : "正在连接")
-                            .font(.headline)
+                            .font(Theme.row)
                             .foregroundStyle(Theme.text)
                         Text(model.liveStatus)
-                            .font(.footnote)
+                            .font(Theme.meta)
                             .foregroundStyle(Theme.muted)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 80)
+                    .padding(.top, 72)
                 }
                 ForEach(model.workspaces) { workspace in
                     NavigationLink {
                         SessionList(workspace: workspace)
                     } label: {
-                        HStack(spacing: 12) {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Theme.accent.opacity(0.18))
-                                .frame(width: 42, height: 42)
-                                .overlay(Image(systemName: "folder.fill").foregroundStyle(Theme.accent))
-                            VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 10) {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Theme.accent.opacity(0.16))
+                                .frame(width: 32, height: 32)
+                                .overlay(
+                                    Image(systemName: "folder.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Theme.accent)
+                                )
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(workspace.name)
-                                    .font(.headline)
+                                    .font(Theme.row)
                                     .foregroundStyle(Theme.text)
                                 Text(workspace.path.isEmpty ? workspace.id : workspace.path)
-                                    .font(.caption)
+                                    .font(Theme.tiny)
                                     .foregroundStyle(Theme.muted)
                                     .lineLimit(1)
                             }
                             Spacer()
                             Text("\(workspace.sessionCount ?? model.sessions(in: workspace.id).count)")
-                                .font(.caption.weight(.semibold))
+                                .font(Theme.tiny.weight(.semibold))
                                 .foregroundStyle(Theme.muted)
                             Image(systemName: "chevron.right")
-                                .font(.caption)
+                                .font(Theme.tiny)
                                 .foregroundStyle(Theme.faint)
                         }
-                        .padding(14)
-                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 }
             }
-            .padding(16)
+            .padding(12)
         }
         .navigationTitle("工作区")
         .toolbar {
@@ -189,28 +199,28 @@ struct WorkspaceList: View {
         }
         .onAppear { model.checkUpdate() }
         .safeAreaInset(edge: .bottom) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(model.liveStatus)
-                    .font(.footnote)
+                    .font(Theme.meta)
                     .foregroundStyle(Theme.text)
                 if model.lastResult.contains("授权") || model.lastResult.contains("重新登录") || model.lastResult.contains("这台手机") {
                     Text(model.lastResult)
-                        .font(.footnote)
+                        .font(Theme.meta)
                         .foregroundStyle(Theme.warn)
                 }
                 if let updateURL = model.updateURL {
                     Button(model.updateNote.isEmpty ? "有新版本" : model.updateNote) {
                         UIApplication.shared.open(updateURL)
                     }
-                    .font(.footnote)
+                    .font(Theme.meta)
                 }
                 if model.cli == "logged_out" {
                     Text(model.cliDetail)
-                        .font(.footnote)
+                        .font(Theme.meta)
                         .foregroundStyle(Theme.warn)
                 }
             }
-            .padding(12)
+            .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background((model.nodeOnline == false || !model.relayOnline) ? Theme.warn.opacity(0.16) : Theme.ok.opacity(0.12))
         }
@@ -228,41 +238,44 @@ struct SessionList: View {
         let rows = model.sessions(in: workspace.id)
         let total = current.sessionCount ?? rows.count
         ScrollView {
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 if rows.isEmpty {
                     Text("这个工作区还没有会话")
+                        .font(Theme.meta)
                         .foregroundStyle(Theme.muted)
-                        .padding(.top, 60)
+                        .padding(.top, 56)
                 }
                 ForEach(rows) { session in
                     Button {
                         openSession = session.id
                     } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .top) {
-                                Text(session.title.isEmpty ? "未命名会话" : session.title)
-                                    .font(.headline)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .top, spacing: 8) {
+                                Text(sessionTopic(session.title, id: session.id))
+                                    .font(Theme.row)
                                     .foregroundStyle(Theme.text)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
-                                Spacer()
+                                Spacer(minLength: 8)
                                 StatusChip(text: statusTitle(session.status), tone: statusTone(session.status))
                             }
                             HStack {
                                 Text([session.mode, session.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.caption)
+                                    .font(Theme.tiny)
                                     .foregroundStyle(Theme.muted)
+                                    .lineLimit(1)
                                 Spacer()
                                 TimelineView(.periodic(from: .now, by: 30)) { _ in
                                     Text(sessionAge(session.updatedAt))
-                                        .font(.caption2)
+                                        .font(Theme.tiny)
                                         .foregroundStyle(Theme.faint)
                                 }
                             }
                         }
-                        .padding(14)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
@@ -270,11 +283,12 @@ struct SessionList: View {
                     Button("更多") {
                         model.moreSessions(workspace.id, limit: rows.count + 10)
                     }
+                    .font(Theme.meta)
                     .foregroundStyle(Theme.accent)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 6)
                 }
             }
-            .padding(16)
+            .padding(12)
         }
         .navigationTitle(workspace.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -343,34 +357,36 @@ struct SessionDetail: View {
     var body: some View {
         let lines = model.events[sessionID] ?? []
         let blocks = transcriptBlocks(lines)
-        let running = model.sessions.first { $0.id == sessionID }?.status == "running"
-        let title = model.sessions.first { $0.id == sessionID }?.title ?? "会话"
+        let session = model.sessions.first { $0.id == sessionID }
+        let running = session?.status == "running"
+        let title = sessionTopic(session?.title ?? "", id: sessionID)
         VStack(spacing: 0) {
             if model.hasMore(sessionID) {
                 Button(loadingOlder ? "正在读取更早的内容" : "更早") {
                     loadOlder(lines)
                 }
-                .font(.caption.weight(.medium))
+                .font(Theme.tiny.weight(.medium))
                 .foregroundStyle(Theme.accent)
                 .disabled(loadingOlder || lines.first == nil)
-                .padding(.vertical, 8)
+                .padding(.vertical, 6)
             }
             ScrollViewReader { proxy in
                 ScrollView {
                     if lines.isEmpty {
                         Text(emptyTitle)
+                            .font(Theme.meta)
                             .foregroundStyle(Theme.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding()
+                            .padding(12)
                     }
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
                         ForEach(blocks) { block in
                             TranscriptBlockView(block: block)
                                 .id(block.id)
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
-                    .padding(16)
+                    .padding(12)
                 }
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
@@ -434,8 +450,9 @@ struct SessionDetail: View {
                             stickToBottom = true
                             scrollToBottom(proxy, animated: true)
                         }
+                        .font(Theme.meta)
                         .buttonStyle(.borderedProminent)
-                        .padding()
+                        .padding(10)
                     }
                 }
                 .safeAreaInset(edge: .bottom) {
@@ -457,26 +474,27 @@ struct SessionDetail: View {
     }
 
     private func composer(running: Bool, proxy: ScrollViewProxy) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             if !model.lastResult.isEmpty && model.lastResult != "模型列表已更新" {
                 Text(model.lastResult)
-                    .font(.footnote)
+                    .font(Theme.tiny)
                     .foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(running ? "引导当前这轮" : "在这个会话里继续", text: $draft, axis: .vertical)
-                    .lineLimit(1...6)
+                    .font(Theme.body)
+                    .lineLimit(1...5)
                     .focused($inputFocused)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .foregroundStyle(Theme.text)
                 Button {
                     send(proxy)
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 30))
+                        .font(.system(size: 26))
                         .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Theme.faint : Theme.accent)
                 }
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -484,8 +502,8 @@ struct SessionDetail: View {
             }
             ComposerBar(mode: $mode, modelID: $modelID, parameterValues: $parameterValues)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .background(Theme.panel.opacity(0.98))
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
     }
@@ -553,22 +571,24 @@ struct ComposeSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 TextEditor(text: $prompt)
+                    .font(Theme.body)
                     .scrollContentBackground(.hidden)
-                    .padding(10)
-                    .frame(minHeight: 140)
-                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(8)
+                    .frame(minHeight: 120)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .foregroundStyle(Theme.text)
                 ComposerBar(mode: $mode, modelID: $modelID, parameterValues: $parameterValues)
                 Toggle("自动批准命令", isOn: $force)
+                    .font(Theme.body)
                     .foregroundStyle(Theme.text)
                 Text("新会话会在这台电脑上创建。空闲会话里直接输入，就会在原会话继续执行。")
-                    .font(.footnote)
+                    .font(Theme.meta)
                     .foregroundStyle(Theme.muted)
                 Spacer()
             }
-            .padding(16)
+            .padding(12)
             .background(Theme.bg)
             .navigationTitle(sessionID == nil ? "新建会话" : "追加")
             .navigationBarTitleDisplayMode(.inline)
@@ -607,8 +627,8 @@ private struct ComposerBar: View {
     @Binding var parameterValues: [String: String]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
                 Menu {
                     modeButton("agent")
                     modeButton("plan")
@@ -628,7 +648,7 @@ private struct ComposerBar: View {
             }
             if !parameters.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         ForEach(selectedParameters) { param in
                             Menu {
                                 ForEach(param.options ?? [param.value], id: \.self) { option in
@@ -645,7 +665,7 @@ private struct ComposerBar: View {
             }
             if let note = model.unsupported(mode) {
                 Text(note)
-                    .font(.caption2)
+                    .font(Theme.tiny)
                     .foregroundStyle(Theme.warn)
             }
         }
