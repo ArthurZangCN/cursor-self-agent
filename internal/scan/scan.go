@@ -230,17 +230,11 @@ func ParseJSONL(data []byte, sessionID string, modTime, now time.Time) Transcrip
 				ID: id, SessionID: sessionID, Kind: "user", Text: truncate(visible, textLimit), At: at,
 			})
 		case "tool":
+			// Daemon stores each tool result as its own role. The call itself is
+			// already on the assistant turn. Showing the result fills the phone
+			// page with raw output and pushes the question off the first screen.
 			lastKind = "tool"
-			n := 0
-			for _, block := range blocks {
-				if block.kind != "tool" || block.text == "" {
-					continue
-				}
-				tr.Events = append(tr.Events, Event{
-					ID: id + "u" + itoa(n), SessionID: sessionID, Kind: "tool", Text: truncate(block.text, textLimit), At: at,
-				})
-				n++
-			}
+			continue
 		case "assistant":
 			lastKind = "assistant"
 			n := 0
@@ -558,13 +552,22 @@ func VisibleText(text string) string {
 		if j := strings.Index(text, closeTag); j >= 0 {
 			text = text[:j]
 		}
-		return DisplayText(text)
+		return hideSystemPrompt(DisplayText(text))
 	}
 	trimmed := strings.TrimSpace(text)
 	if strings.HasPrefix(trimmed, "<") && strings.Contains(trimmed, ">") {
 		return ""
 	}
-	return DisplayText(trimmed)
+	return hideSystemPrompt(DisplayText(trimmed))
+}
+
+// hideSystemPrompt drops the background-task notice Cursor injects as a user turn.
+// The desktop session does not show that sentence as something the person typed.
+func hideSystemPrompt(text string) string {
+	if strings.HasPrefix(text, "Briefly inform the user about the task result") {
+		return ""
+	}
+	return text
 }
 
 // DisplayText strips markers Cursor writes into transcripts but does not show

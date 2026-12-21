@@ -1291,7 +1291,7 @@ func (e *Engine) HistoryPage(id, before string) ([]msg.Event, bool, bool) {
 	}
 	events, hasMore := pageWindow(all, before, 40)
 	if before == "" {
-		events, hasMore = keepLastConclusion(all, events, hasMore)
+		events, hasMore = latestTurn(all)
 	}
 	return events, hasMore, path != "" || len(all) > 0
 }
@@ -1345,6 +1345,19 @@ func pageWindow(all []msg.Event, before string, limit int) ([]msg.Event, bool) {
 		start = 0
 	}
 	return append([]msg.Event(nil), all[start:end]...), hasMore
+}
+
+// latestTurn opens the phone on the newest real question and everything after it.
+// A fixed 40-event tail is mostly tool calls, so the session otherwise opens on
+// collapsed tools with the question left behind "更早".
+func latestTurn(all []msg.Event) ([]msg.Event, bool) {
+	for i := len(all) - 1; i >= 0; i-- {
+		if all[i].Kind == "user" && strings.TrimSpace(all[i].Text) != "" {
+			return append([]msg.Event(nil), all[i:]...), i > 0
+		}
+	}
+	page, more := pageWindow(all, "", 40)
+	return keepLastConclusion(all, page, more)
 }
 
 // keepLastConclusion grows the first page backward until the latest assistant
@@ -1567,6 +1580,14 @@ func (e *Engine) add(id, kind, text string, emit bool) {
 					}
 					return
 				}
+				e.mu.Unlock()
+				return
+			}
+		}
+	}
+	if kind == "thought" {
+		for _, ev := range lv.events {
+			if ev.Kind == "thought" && ev.Text == text {
 				e.mu.Unlock()
 				return
 			}

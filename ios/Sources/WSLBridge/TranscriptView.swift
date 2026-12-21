@@ -15,9 +15,17 @@ func transcriptBlocks(_ lines: [AgentEvent]) -> [TranscriptBlock] {
         blocks.append(TranscriptBlock(id: "tools-" + first.id, lines: tools))
         tools = []
     }
+    var seenThoughts = Set<String>()
     for line in lines {
         if line.kind == "status" && (line.text == "开始执行" || line.text == "执行结束" || line.text.hasPrefix("回合结束")) {
             continue
+        }
+        if line.kind == "thought" {
+            let thought = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if thought.isEmpty || seenThoughts.contains(thought) {
+                continue
+            }
+            seenThoughts.insert(thought)
         }
         if line.kind == "tool" {
             tools.append(line)

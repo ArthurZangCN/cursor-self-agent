@@ -13,6 +13,23 @@ import (
 	"wslbridge/internal/scan"
 )
 
+func TestLatestTurnStartsAtNewestQuestion(t *testing.T) {
+	var all []msg.Event
+	all = append(all, msg.Event{ID: "old", Kind: "user", Text: "上一问"})
+	all = append(all, msg.Event{ID: "u1", Kind: "user", Text: "如果需要解决这个mcp的可用性"})
+	all = append(all, msg.Event{ID: "a1", Kind: "assistant", Text: "mcp-remote 已装好。"})
+	for i := 0; i < 45; i++ {
+		all = append(all, msg.Event{ID: "t" + itoa(uint64(i)), Kind: "tool", Text: "Read"})
+	}
+	got, hasMore := latestTurn(all)
+	if !hasMore || got[0].Text != "如果需要解决这个mcp的可用性" || got[1].Text != "mcp-remote 已装好。" {
+		t.Fatalf("page starts at %+v more=%v", got[0], hasMore)
+	}
+	if got[len(got)-1].Kind != "tool" {
+		t.Fatal("tool tail should stay on the page")
+	}
+}
+
 func TestKeepLastConclusionExpandsPastToolTail(t *testing.T) {
 	var all []msg.Event
 	all = append(all, msg.Event{ID: "old", Kind: "assistant", Text: "更早的结论"})

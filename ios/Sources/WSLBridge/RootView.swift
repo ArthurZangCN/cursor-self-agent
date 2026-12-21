@@ -352,6 +352,8 @@ struct SessionDetail: View {
     @State private var landed = false
     @State private var loadingOlder = false
     @State private var holdID: String?
+    @State private var viewportHeight: CGFloat = 0
+    @State private var contentHeight: CGFloat = 0
     @FocusState private var inputFocused: Bool
 
     var body: some View {
@@ -380,6 +382,7 @@ struct SessionDetail: View {
                             .padding(12)
                     }
                     VStack(alignment: .leading, spacing: 8) {
+                        Color.clear.frame(height: 1).id("top")
                         ForEach(blocks) { block in
                             TranscriptBlockView(block: block)
                                 .id(block.id)
@@ -387,8 +390,20 @@ struct SessionDetail: View {
                         Color.clear.frame(height: 1).id("bottom")
                     }
                     .padding(12)
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: TranscriptHeightKey.self, value: geo.size.height)
+                        }
+                    )
                 }
-                .defaultScrollAnchor(.bottom)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(key: TranscriptViewportKey.self, value: geo.size.height)
+                    }
+                )
+                .onPreferenceChange(TranscriptHeightKey.self) { contentHeight = $0 }
+                .onPreferenceChange(TranscriptViewportKey.self) { viewportHeight = $0 }
+                .defaultScrollAnchor(.top)
                 .scrollDismissesKeyboard(.interactively)
                 .onAppear {
                     modelID = ""
@@ -409,6 +424,11 @@ struct SessionDetail: View {
                         model.watch(sessionID)
                         tries += 1
                         try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    }
+                }
+                .onChange(of: contentHeight) { _, _ in
+                    if stickToBottom {
+                        scrollToBottom(proxy, animated: false)
                     }
                 }
                 .onChange(of: model.connected) { _, isUp in
@@ -542,6 +562,14 @@ struct SessionDetail: View {
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool) {
+        // A short page pinned to the bottom leaves a blank band above the
+        // latest question. Keep that page at the top until it fills the screen.
+        if contentHeight > 0 && viewportHeight > 0 && contentHeight <= viewportHeight + 1 {
+            DispatchQueue.main.async {
+                proxy.scrollTo("top", anchor: .top)
+            }
+            return
+        }
         DispatchQueue.main.async {
             if animated {
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -554,6 +582,20 @@ struct SessionDetail: View {
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
         }
+    }
+}
+
+private struct TranscriptHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct TranscriptViewportKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 

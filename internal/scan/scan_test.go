@@ -68,6 +68,16 @@ func TestParseJSONL(t *testing.T) {
 	if len(tr.Events) != 0 {
 		t.Fatalf("system injection leaked: %+v", tr.Events)
 	}
+	notice := []byte(`{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Monday</timestamp>\n<user_query>Briefly inform the user about the task result and perform any follow-up actions (if needed). If there's no follow-ups needed, don't explicitly say that.</user_query>"}]}}` + "\n")
+	tr = ParseJSONL(notice, "abc", now, now)
+	if len(tr.Events) != 0 {
+		t.Fatalf("task notice leaked: %+v", tr.Events)
+	}
+	result := []byte(`{"role":"assistant","message":{"content":[{"type":"tool-call","toolName":"Read","args":{"path":"scan.go"}}]}}` + "\n" + `{"role":"tool","message":{"content":[{"type":"tool-result","toolName":"Read","result":"package scan"}]}}` + "\n")
+	tr = ParseJSONL(result, "abc", now, now)
+	if len(tr.Events) != 1 || tr.Events[0].Kind != "tool" || !strings.Contains(tr.Events[0].Text, "Read") || strings.Contains(tr.Events[0].Text, "package scan") {
+		t.Fatalf("tool result should stay hidden: %+v", tr.Events)
+	}
 	raw = []byte(`{"role":"user","message":{"content":[{"type":"text","text":"继续"}]}}` + "\n")
 	tr = ParseJSONL(raw, "abc", now, now)
 	if tr.Status != "running" {
