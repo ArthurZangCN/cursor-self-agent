@@ -32,8 +32,8 @@ func HistoryTail(sessionID string, now time.Time, limit int) (scan.Transcript, e
 		return scan.Transcript{}, err
 	}
 	var lines []string
-	for _, blob := range rows {
-		line, ok := jsonlLine(blob)
+	for _, row := range rows {
+		line, ok := jsonlLine(row.key, row.blob)
 		if !ok {
 			continue
 		}
@@ -50,19 +50,24 @@ func HistoryTail(sessionID string, now time.Time, limit int) (scan.Transcript, e
 	return tr, nil
 }
 
-func promptBlobs(dbPath string, limit int) ([][]byte, error) {
+type promptBlob struct {
+	key  string
+	blob []byte
+}
+
+func promptBlobs(dbPath string, limit int) ([]promptBlob, error) {
 	promptSQL := "select key, value from cursorDiskKV where key like 'agentHost:prompt:%' order by key"
 	if limit > 0 {
 		promptSQL = fmt.Sprintf("select key, value from (select key, value from cursorDiskKV where key like 'agentHost:prompt:%%' order by key desc limit %d) order by key", limit)
 	}
-	query := "select hex(p.value), hex(b.value) from (" + promptSQL + ") p join cursorDiskKV b on b.key = 'agentKv:blob:' || lower(hex(p.value)) order by p.key;"
+	query := "select p.key, hex(b.value) from (" + promptSQL + ") p join cursorDiskKV b on b.key = 'agentKv:blob:' || lower(hex(p.value)) order by p.key;"
 	lines, err := sqliteLines(dbPath, query)
 	if err != nil {
 		return nil, err
 	}
-	var out [][]byte
+	var out []promptBlob
 	for _, line := range lines {
-		_, blobHex, ok := strings.Cut(line, "\t")
+		key, blobHex, ok := strings.Cut(line, "\t")
 		if !ok {
 			continue
 		}
@@ -70,9 +75,30 @@ func promptBlobs(dbPath string, limit int) ([][]byte, error) {
 		if err != nil || len(blob) == 0 {
 			continue
 		}
-		out = append(out, blob)
+		out = append(out, promptBlob{key: key, blob: blob})
 	}
 	return out, nil
+}
+
+// PromptCount is the number of stored prompts. A short tail can hide older
+// chat even when the phone page itself is not full.
+func PromptCount(sessionID string) (int, error) {
+	dbPath := filepath.Join(SessionsDir(), sessionID, "session.sqlite")
+	lines, err := sqliteLines(dbPath, "select count(*) from cursorDiskKV where key like 'agentHost:prompt:%'")
+	if err != nil {
+		return 0, err
+	}
+	if len(lines) == 0 {
+		return 0, nil
+	}
+	n := 0
+	for _, ch := range lines[0] {
+		if ch < '0' || ch > '9' {
+			return 0, fmt.Errorf("prompt count %q", lines[0])
+		}
+		n = n*10 + int(ch-'0')
+	}
+	return n, nil
 }
 
 func sqliteLines(dbPath, query string) ([]string, error) {
@@ -108,7 +134,7 @@ func sessionTitle(dir string) string {
 	return strings.TrimSpace(meta.Title)
 }
 
-func jsonlLine(blob []byte) (string, bool) {
+func jsonlLine(key string, blob []byte) (string, bool) {
 	text := strings.TrimSpace(string(blob))
 	if !strings.HasPrefix(text, "{") {
 		return "", false
@@ -123,6 +149,9 @@ func jsonlLine(blob []byte) (string, bool) {
 	}
 	if _, ok := raw["message"]; !ok {
 		raw["message"] = map[string]any{"content": raw["content"]}
+	}
+	if key != "" {
+		raw["promptKey"] = key
 	}
 	out, err := json.Marshal(raw)
 	if err != nil {

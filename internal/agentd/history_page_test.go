@@ -13,6 +13,33 @@ import (
 	"wslbridge/internal/scan"
 )
 
+func TestPageWindowCountsChatLinesNotCollapsedTools(t *testing.T) {
+	var all []msg.Event
+	for i := 0; i < 5; i++ {
+		all = append(all, msg.Event{ID: "u" + itoa(uint64(i)), Kind: "user", Text: "问" + itoa(uint64(i))})
+		for j := 0; j < 12; j++ {
+			all = append(all, msg.Event{ID: "t" + itoa(uint64(i)) + "-" + itoa(uint64(j)), Kind: "tool", Text: "Read\nscan.go"})
+		}
+		all = append(all, msg.Event{ID: "a" + itoa(uint64(i)), Kind: "assistant", Text: "答" + itoa(uint64(i))})
+	}
+	page, more := pageWindow(all, "", 4)
+	chat := 0
+	tools := 0
+	for _, ev := range page {
+		if ev.Kind == "tool" {
+			tools++
+			continue
+		}
+		chat++
+	}
+	if !more || chat != 4 || tools == 0 {
+		t.Fatalf("chat=%d tools=%d more=%v page=%d", chat, tools, more, len(page))
+	}
+	if page[len(page)-1].Text != "答4" {
+		t.Fatalf("page should end at the latest reply, got %+v", page[len(page)-1])
+	}
+}
+
 func TestLatestTurnStartsAtNewestQuestion(t *testing.T) {
 	var all []msg.Event
 	all = append(all, msg.Event{ID: "old", Kind: "user", Text: "上一问"})
@@ -38,11 +65,11 @@ func TestKeepLastConclusionExpandsPastToolTail(t *testing.T) {
 	for i := 0; i < 45; i++ {
 		all = append(all, msg.Event{ID: "t" + itoa(uint64(i)), Kind: "tool", Text: "Read"})
 	}
-	page, more := pageWindow(all, "", 40)
+	page := append([]msg.Event(nil), all[len(all)-40:]...)
 	if page[len(page)-1].Kind != "tool" {
 		t.Fatalf("tail should be tools, got %s", page[len(page)-1].Kind)
 	}
-	got, hasMore := keepLastConclusion(all, page, more)
+	got, hasMore := keepLastConclusion(all, page, true)
 	if !hasMore || got[0].Kind != "user" || got[1].Text != "这是结论" {
 		t.Fatalf("page starts at %+v more=%v", got[0], hasMore)
 	}

@@ -1246,12 +1246,13 @@ func (e *Engine) HistoryPage(id, before string) ([]msg.Event, bool, bool) {
 	}
 	var fileEvents []msg.Event
 	daemonHistory := false
+	truncated := false
 	if daemon.HasStore(id) {
-		if tr, err := daemon.HistoryTail(id, time.Now(), 240); err == nil && len(tr.Events) > 0 {
+		events, older, err := e.daemonHistory(id, before)
+		if err == nil && len(events) > 0 {
 			daemonHistory = true
-			for _, ev := range tr.Events {
-				fileEvents = append(fileEvents, msg.Event{ID: ev.ID, SessionID: ev.SessionID, Kind: ev.Kind, Text: ev.Text, At: ev.At})
-			}
+			truncated = older
+			fileEvents = events
 		}
 	}
 	if len(fileEvents) == 0 && path != "" {
@@ -1290,10 +1291,60 @@ func (e *Engine) HistoryPage(id, before string) ([]msg.Event, bool, bool) {
 		}
 	}
 	events, hasMore := pageWindow(all, before, 40)
-	if before == "" {
-		events, hasMore = latestTurn(all)
+	if truncated && len(all) > 0 && (len(events) == 0 || events[0].ID == all[0].ID) {
+		hasMore = true
 	}
 	return events, hasMore, path != "" || len(all) > 0
+}
+
+// daemonHistory reads enough of the session store to answer this page.
+// The newest 240 prompts stay the default so a live refresh stays cheap.
+// Older pages widen that window until the requested record is inside it.
+func (e *Engine) daemonHistory(id, before string) ([]msg.Event, bool, error) {
+	total, err := daemon.PromptCount(id)
+	if err != nil {
+		return nil, false, err
+	}
+	limit := 240
+	if total > 0 && total < limit {
+		limit = total
+	}
+	for {
+		tr, err := daemon.HistoryTail(id, time.Now(), limit)
+		if err != nil {
+			return nil, false, err
+		}
+		events := make([]msg.Event, 0, len(tr.Events))
+		for _, ev := range tr.Events {
+			events = append(events, msg.Event{ID: ev.ID, SessionID: ev.SessionID, Kind: ev.Kind, Text: ev.Text, At: ev.At})
+		}
+		truncated := total > limit
+		if before == "" || !truncated {
+			return events, truncated, nil
+		}
+		if hasEvent(events, before) {
+			page, _ := pageWindow(events, before, 40)
+			if len(page) > 0 {
+				return events, truncated, nil
+			}
+		}
+		if limit >= total {
+			return events, false, nil
+		}
+		limit *= 2
+		if limit > total {
+			limit = total
+		}
+	}
+}
+
+func hasEvent(events []msg.Event, id string) bool {
+	for _, ev := range events {
+		if ev.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) findTranscript(id string) string {
@@ -1331,20 +1382,40 @@ func pageWindow(all []msg.Event, before string, limit int) ([]msg.Event, bool) {
 			}
 		}
 		if end < 0 {
-			// A live event id is not in the file page. Step back one window
-			// from the newest events instead of returning nothing.
-			end = len(all) - limit
+			// A live event id is not in the file page. Step back one chat
+			// window from the newest events instead of returning nothing.
+			end = len(all)
+			chat := 0
+			for end > 0 && chat < limit {
+				end--
+				if chatLine(all[end]) {
+					chat++
+				}
+			}
 			if end <= 0 {
 				return []msg.Event{}, false
 			}
 		}
 	}
-	start := end - limit
-	hasMore := start > 0
-	if start < 0 {
-		start = 0
+	// Collapsed tool calls and thoughts stay on the page, but they do not
+	// consume the 40 chat lines. A tool-heavy turn otherwise fills the window
+	// and pushes the question behind "更早".
+	start := end
+	chat := 0
+	for start > 0 && chat < limit {
+		start--
+		if chatLine(all[start]) {
+			chat++
+		}
 	}
-	return append([]msg.Event(nil), all[start:end]...), hasMore
+	return append([]msg.Event(nil), all[start:end]...), start > 0
+}
+
+func chatLine(ev msg.Event) bool {
+	if ev.Kind == "tool" || ev.Kind == "thought" {
+		return false
+	}
+	return strings.TrimSpace(ev.Text) != ""
 }
 
 // latestTurn opens the phone on the newest real question and everything after it.

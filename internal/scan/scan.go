@@ -171,6 +171,9 @@ func ParseJSONL(data []byte, sessionID string, modTime, now time.Time) Transcrip
 		i++
 		at := modTime.UnixMilli()
 		id := stableLineID(line, &seenLine)
+		if key, _ := raw["promptKey"].(string); key != "" {
+			id = "p-" + strings.TrimPrefix(key, "agentHost:prompt:")
+		}
 		if raw["type"] == "turn_ended" {
 			lastKind = "turn_ended"
 			status, _ := raw["status"].(string)
@@ -511,10 +514,13 @@ func formatTool(m map[string]any) string {
 }
 
 func compact(v any) string {
+	if v == nil {
+		return ""
+	}
 	m, ok := v.(map[string]any)
 	if !ok {
 		b, err := json.Marshal(v)
-		if err != nil {
+		if err != nil || string(b) == "null" {
 			return ""
 		}
 		return truncate(string(b), toolLimit)

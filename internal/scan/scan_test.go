@@ -75,8 +75,8 @@ func TestParseJSONL(t *testing.T) {
 	}
 	result := []byte(`{"role":"assistant","message":{"content":[{"type":"tool-call","toolName":"Read","args":{"path":"scan.go"}}]}}` + "\n" + `{"role":"tool","message":{"content":[{"type":"tool-result","toolName":"Read","result":"package scan"}]}}` + "\n")
 	tr = ParseJSONL(result, "abc", now, now)
-	if len(tr.Events) != 1 || tr.Events[0].Kind != "tool" || !strings.Contains(tr.Events[0].Text, "Read") || strings.Contains(tr.Events[0].Text, "package scan") {
-		t.Fatalf("tool result should stay hidden: %+v", tr.Events)
+	if len(tr.Events) != 1 || tr.Events[0].Kind != "tool" || tr.Events[0].Text != "Read\nscan.go" || strings.Contains(tr.Events[0].Text, "package scan") {
+		t.Fatalf("tool call should keep its path: %+v", tr.Events)
 	}
 	raw = []byte(`{"role":"user","message":{"content":[{"type":"text","text":"继续"}]}}` + "\n")
 	tr = ParseJSONL(raw, "abc", now, now)

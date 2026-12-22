@@ -32,8 +32,8 @@ func TestHistoryReadsDaemonSession(t *testing.T) {
 }
 
 func TestJSONLLineWrapsDaemonContent(t *testing.T) {
-	line, ok := jsonlLine([]byte(`{"role":"user","content":[{"type":"text","text":"<user_query>你好</user_query>"}]}`))
-	if !ok || !strings.Contains(line, `"message"`) {
+	line, ok := jsonlLine("agentHost:prompt:000000000007", []byte(`{"role":"user","content":[{"type":"text","text":"<user_query>你好</user_query>"}]}`))
+	if !ok || !strings.Contains(line, `"message"`) || !strings.Contains(line, `"promptKey"`) {
 		t.Fatalf("wrap: %v %s", ok, line)
 	}
 }
