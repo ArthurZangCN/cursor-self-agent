@@ -22,7 +22,7 @@ func History(sessionID string, now time.Time) (scan.Transcript, error) {
 // HistoryTail reads only the newest prompts. limit <= 0 means the whole store.
 // Live phone updates use a short tail so a large session is not dumped every second.
 func HistoryTail(sessionID string, now time.Time, limit int) (scan.Transcript, error) {
-	dir := filepath.Join(SessionsDir(), sessionID)
+	dir := sessionDir(sessionID)
 	dbPath := filepath.Join(dir, "session.sqlite")
 	if _, err := os.Stat(dbPath); err != nil {
 		return scan.Transcript{}, err
@@ -83,7 +83,7 @@ func promptBlobs(dbPath string, limit int) ([]promptBlob, error) {
 // PromptCount is the number of stored prompts. A short tail can hide older
 // chat even when the phone page itself is not full.
 func PromptCount(sessionID string) (int, error) {
-	dbPath := filepath.Join(SessionsDir(), sessionID, "session.sqlite")
+	dbPath := filepath.Join(sessionDir(sessionID), "session.sqlite")
 	lines, err := sqliteLines(dbPath, "select count(*) from cursorDiskKV where key like 'agentHost:prompt:%'")
 	if err != nil {
 		return 0, err
@@ -118,6 +118,11 @@ func sqliteLines(dbPath, query string) ([]string, error) {
 		}
 	}
 	return lines, nil
+}
+
+// SessionTitle reads the daemon metadata title for a session.
+func SessionTitle(sessionID string) string {
+	return sessionTitle(sessionDir(sessionID))
 }
 
 func sessionTitle(dir string) string {
@@ -165,12 +170,12 @@ func HasStore(sessionID string) bool {
 	if sessionID == "" {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(SessionsDir(), sessionID, "session.sqlite"))
+	_, err := os.Stat(filepath.Join(sessionDir(sessionID), "session.sqlite"))
 	return err == nil
 }
 
 func StoreModTime(sessionID string) time.Time {
-	dbPath := filepath.Join(SessionsDir(), sessionID, "session.sqlite")
+	dbPath := filepath.Join(sessionDir(sessionID), "session.sqlite")
 	mod := time.Time{}
 	if info, err := os.Stat(dbPath); err == nil {
 		mod = info.ModTime()

@@ -7,13 +7,38 @@ public struct WorkspaceItem: Identifiable, Codable, Hashable, Sendable {
     public var id: String
     public var path: String
     public var name: String
+    public var detail: String?
+    public var kind: String?
+    public var host: String?
+    public var folders: [WorkspaceFolder]?
     public var sessionCount: Int?
-    public init(id: String, path: String, name: String, sessionCount: Int? = nil) {
+    public init(id: String, path: String, name: String, detail: String? = nil, kind: String? = nil, host: String? = nil, folders: [WorkspaceFolder]? = nil, sessionCount: Int? = nil) {
         self.id = id
         self.path = path
         self.name = name
+        self.detail = detail
+        self.kind = kind
+        self.host = host
+        self.folders = folders
         self.sessionCount = sessionCount
     }
+}
+
+public struct WorkspaceFolder: Codable, Hashable, Sendable {
+    public var name: String
+    public var path: String
+    public init(name: String, path: String) {
+        self.name = name
+        self.path = path
+    }
+}
+
+public struct UsageInfo: Codable, Hashable, Sendable {
+    public var plan: String?
+    public var cursorModels: Double
+    public var otherModels: Double
+    public var total: Double?
+    public var cycleEnd: Int64?
 }
 
 public struct AgentSession: Identifiable, Codable, Hashable, Sendable {
@@ -84,6 +109,7 @@ struct Inbound: Decodable {
     var sessions: [AgentSession]?
     var models: [ModelChoice]?
     var modes: [String]?
+    var usage: UsageInfo?
     var node: Bool?
     var event: AgentEvent?
     var events: [AgentEvent]?
@@ -110,6 +136,7 @@ public struct BridgeState: Equatable, Sendable {
     public var workspaces: [WorkspaceItem] = []
     public var sessions: [AgentSession] = []
     public var models: [ModelChoice] = []
+    public var usage: UsageInfo?
     public var events: [String: [AgentEvent]] = [:]
     public var loadedSessions: Set<String> = []
     public var moreHistory: Set<String> = []
@@ -213,6 +240,7 @@ public enum BridgeProtocol {
             state.workspaces = inbound.workspaces ?? []
             state.sessions = inbound.sessions ?? []
             state.models = inbound.models ?? []
+            state.usage = inbound.usage
             if let modes = inbound.modes, !modes.isEmpty { state.modes = modes }
             if let node = inbound.node { state.nodeOnline = node }
         case "event":

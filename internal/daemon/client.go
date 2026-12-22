@@ -48,6 +48,56 @@ func SessionsDir() string {
 	return filepath.Join(home, ".grok", "agent-host-daemon", "sessions")
 }
 
+// SessionRoots includes the local daemon store and any mounted Windows stores.
+func SessionRoots() []string {
+	var out []string
+	if dir := SessionsDir(); dir != "" {
+		out = append(out, dir)
+	}
+	if strings.TrimSpace(os.Getenv("GROK_DAEMON_SESSIONS")) != "" {
+		return out
+	}
+	for _, item := range scanWindowsSessions() {
+		out = append(out, item)
+	}
+	return out
+}
+
+func scanWindowsSessions() []string {
+	entries, err := os.ReadDir("/mnt/c/Users")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, ent := range entries {
+		if !ent.IsDir() {
+			continue
+		}
+		name := strings.ToLower(ent.Name())
+		if name == "public" || name == "default" || name == "default user" || name == "all users" {
+			continue
+		}
+		dir := filepath.Join("/mnt/c/Users", ent.Name(), ".grok", "agent-host-daemon", "sessions")
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+func sessionDir(sessionID string) string {
+	for _, root := range SessionRoots() {
+		dir := filepath.Join(root, sessionID)
+		if _, err := os.Stat(filepath.Join(dir, "session.sqlite")); err == nil {
+			return dir
+		}
+	}
+	if dir := SessionsDir(); dir != "" {
+		return filepath.Join(dir, sessionID)
+	}
+	return sessionID
+}
+
 // Available reports whether the local daemon socket is present.
 func Available() bool {
 	sock := Sock()

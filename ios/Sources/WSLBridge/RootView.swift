@@ -17,6 +17,13 @@ struct RootView: View {
             }
         }
         .themedScreen()
+        .overlay(alignment: .bottomTrailing) {
+            if !(model.showConnect || model.profiles.isEmpty) {
+                PresenceBadge()
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 10)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
@@ -134,96 +141,171 @@ struct ConnectView: View {
 
 struct WorkspaceList: View {
     @EnvironmentObject private var model: BridgeModel
+    @State private var showHidden = false
+    @State private var detailWorkspace: WorkspaceItem?
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 8) {
-                if model.workspaces.isEmpty {
+        List {
+                if let usage = model.usage {
+                    UsageCard(usage: usage)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+                if model.visibleWorkspaces.isEmpty {
                     VStack(spacing: 6) {
-                        Text(model.connected ? "还没有看到工作区" : "正在连接")
+                        Text(model.connected ? (model.hiddenWorkspaces.isEmpty ? "还没有看到工作区" : "工作区都已隐藏") : "正在连接")
                             .font(Theme.row)
                             .foregroundStyle(Theme.text)
-                        Text(model.liveStatus)
-                            .font(Theme.meta)
-                            .foregroundStyle(Theme.muted)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 72)
+                    .padding(.top, model.usage == nil ? 72 : 24)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
-                ForEach(model.workspaces) { workspace in
+                ForEach(model.visibleWorkspaces) { workspace in
                     NavigationLink {
                         SessionList(workspace: workspace)
                     } label: {
-                        HStack(spacing: 10) {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Theme.accent.opacity(0.16))
-                                .frame(width: 32, height: 32)
-                                .overlay(
-                                    Image(systemName: "folder.fill")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(Theme.accent)
-                                )
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(workspace.name)
-                                    .font(Theme.row)
-                                    .foregroundStyle(Theme.text)
-                                Text(workspace.path.isEmpty ? workspace.id : workspace.path)
-                                    .font(Theme.tiny)
-                                    .foregroundStyle(Theme.muted)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Text("\(workspace.sessionCount ?? model.sessions(in: workspace.id).count)")
-                                .font(Theme.tiny.weight(.semibold))
-                                .foregroundStyle(Theme.muted)
-                            Image(systemName: "chevron.right")
-                                .font(Theme.tiny)
-                                .foregroundStyle(Theme.faint)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        WorkspaceRow(workspace: workspace, count: workspace.sessionCount ?? model.sessions(in: workspace.id).count)
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .contextMenu {
+                        Button("详情") { detailWorkspace = workspace }
+                        Button("隐藏工作区") { model.hideWorkspace(workspace.id) }
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("隐藏") { model.hideWorkspace(workspace.id) }
+                            .tint(Theme.warn)
+                        Button("详情") { detailWorkspace = workspace }
+                            .tint(Theme.accent)
                     }
                 }
-            }
-            .padding(12)
+                if !model.hiddenWorkspaces.isEmpty {
+                    HStack {
+                        Button {
+                            showHidden.toggle()
+                        } label: {
+                            HStack {
+                                Text(showHidden ? "收起已隐藏" : "已隐藏 \(model.hiddenWorkspaces.count) 个工作区")
+                                    .font(Theme.meta)
+                                    .foregroundStyle(Theme.muted)
+                                Spacer()
+                                Image(systemName: showHidden ? "chevron.up" : "chevron.down")
+                                    .font(Theme.tiny)
+                                    .foregroundStyle(Theme.faint)
+                            }
+                        }
+                        if showHidden {
+                            Button("全部显示") { model.showAllWorkspaces() }
+                                .font(Theme.tiny.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.top, 6)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    if showHidden {
+                        ForEach(model.hiddenWorkspaces) { workspace in
+                            Button {
+                                model.showWorkspace(workspace.id)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(workspace.name)
+                                            .font(Theme.row)
+                                            .foregroundStyle(Theme.text)
+                                        Text(workspaceSubtitle(workspace))
+                                            .font(Theme.tiny)
+                                            .foregroundStyle(Theme.muted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text("显示")
+                                        .font(Theme.tiny.weight(.semibold))
+                                        .foregroundStyle(Theme.accent)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                        }
+                    }
+                }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .navigationTitle("工作区")
+        .navigationDestination(item: $detailWorkspace) { workspace in
+            WorkspaceDetail(workspace: workspace)
+        }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("连接") { model.showConnect = true }
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("刷新") { model.refresh() }
+                if let updateURL = model.updateURL {
+                    Button("升级") { UIApplication.shared.open(updateURL) }
+                }
             }
         }
         .onAppear { model.checkUpdate() }
-        .safeAreaInset(edge: .bottom) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.liveStatus)
-                    .font(Theme.meta)
+    }
+}
+
+struct WorkspaceDetail: View {
+    @EnvironmentObject private var model: BridgeModel
+    let workspace: WorkspaceItem
+
+    var body: some View {
+        let current = model.workspaces.first { $0.id == workspace.id } ?? workspace
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text(current.name)
+                        .font(Theme.screen)
+                        .foregroundStyle(Theme.text)
+                    StatusChip(text: hostLabel(current), tone: current.host == "windows" ? Theme.warn : Theme.accent)
+                }
+                Text(current.path.isEmpty ? current.id : current.path)
+                    .font(Theme.tiny)
+                    .foregroundStyle(Theme.muted)
+                Text("代码目录")
+                    .font(Theme.row)
                     .foregroundStyle(Theme.text)
-                if model.lastResult.contains("授权") || model.lastResult.contains("重新登录") || model.lastResult.contains("这台手机") {
-                    Text(model.lastResult)
+                    .padding(.top, 6)
+                let folders = current.folders ?? []
+                if folders.isEmpty {
+                    Text("还没有解析到代码目录")
                         .font(Theme.meta)
-                        .foregroundStyle(Theme.warn)
+                        .foregroundStyle(Theme.muted)
                 }
-                if let updateURL = model.updateURL {
-                    Button(model.updateNote.isEmpty ? "有新版本" : model.updateNote) {
-                        UIApplication.shared.open(updateURL)
+                ForEach(folders, id: \.path) { folder in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(folder.name)
+                            .font(Theme.row)
+                            .foregroundStyle(Theme.text)
+                        Text(folder.path)
+                            .font(Theme.tiny)
+                            .foregroundStyle(Theme.muted)
                     }
-                    .font(Theme.meta)
-                }
-                if model.cli == "logged_out" {
-                    Text(model.cliDetail)
-                        .font(Theme.meta)
-                        .foregroundStyle(Theme.warn)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background((model.nodeOnline == false || !model.relayOnline) ? Theme.warn.opacity(0.16) : Theme.ok.opacity(0.12))
+            .padding(12)
         }
+        .navigationTitle("详情")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

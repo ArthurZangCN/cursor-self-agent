@@ -9,6 +9,7 @@ type Envelope struct {
 	Workspaces  []Workspace `json:"workspaces,omitempty"`
 	Sessions    []Session   `json:"sessions,omitempty"`
 	Models      []Model     `json:"models,omitempty"`
+	Usage       *Usage      `json:"usage,omitempty"`
 	Event       *Event      `json:"event,omitempty"`
 	Events      []Event     `json:"events,omitempty"`
 	SessionID   string      `json:"sessionId,omitempty"`
@@ -30,10 +31,30 @@ type Envelope struct {
 }
 
 type Workspace struct {
-	ID           string `json:"id"`
-	Path         string `json:"path"`
-	Name         string `json:"name"`
-	SessionCount int    `json:"sessionCount,omitempty"`
+	ID           string   `json:"id"`
+	Path         string   `json:"path"`
+	Name         string   `json:"name"`
+	Detail       string   `json:"detail,omitempty"`
+	Kind         string   `json:"kind,omitempty"`
+	Host         string   `json:"host,omitempty"`
+	Folders      []Folder `json:"folders,omitempty"`
+	SessionCount int      `json:"sessionCount,omitempty"`
+}
+
+// Folder is one code directory inside a workspace.
+type Folder struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// Usage is the current billing-period model usage shown on the phone.
+// CursorModels is the Auto/Cursor pool. OtherModels is the named-model pool.
+type Usage struct {
+	Plan         string  `json:"plan,omitempty"`
+	CursorModels float64 `json:"cursorModels"`
+	OtherModels  float64 `json:"otherModels"`
+	Total        float64 `json:"total,omitempty"`
+	CycleEnd     int64   `json:"cycleEnd,omitempty"`
 }
 
 type Session struct {

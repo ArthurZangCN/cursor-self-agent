@@ -56,6 +56,7 @@ type Workspace struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
 	Name string `json:"name"`
+	Host string `json:"host,omitempty"`
 }
 
 // Slug matches Cursor's ~/.cursor/projects directory name.

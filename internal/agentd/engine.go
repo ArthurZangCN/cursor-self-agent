@@ -25,10 +25,14 @@ import (
 type Engine struct {
 	mu           sync.Mutex
 	projects     string
+	projectRoots []string
+	windows      []scan.WindowsCursor
 	bin          string
 	searchRoots  []string
 	workspaces   []scan.Workspace
 	groups       []scan.CodeWorkspace
+	usage        *msg.Usage
+	usageAt      time.Time
 	extra        []string
 	sessions     map[string]*live
 	order        []string
@@ -78,14 +82,48 @@ func New(ctx context.Context, projects, bin string, searchRoots []string) *Engin
 		bin = "cursor-agent"
 	}
 	return &Engine{
-		ctx:         ctx,
-		projects:    projects,
-		bin:         bin,
-		searchRoots: append([]string(nil), searchRoots...),
-		sessions:    map[string]*live{},
-		runs:        map[string]context.CancelFunc{},
-		modes:       []string{"agent", "plan", "ask"},
-		cliDetail:   "已有会话通过本机 Cursor 会话服务继续。新建会话仍调用 cursor-agent。",
+		ctx:          ctx,
+		projects:     projects,
+		projectRoots: []string{projects},
+		bin:          bin,
+		searchRoots:  append([]string(nil), searchRoots...),
+		sessions:     map[string]*live{},
+		runs:         map[string]context.CancelFunc{},
+		modes:        []string{"agent", "plan", "ask"},
+		cliDetail:    "已有会话通过本机 Cursor 会话服务继续。新建会话仍调用 cursor-agent。",
+	}
+}
+
+// EnableWindows adds mounted Windows Cursor profiles to the scan.
+func (e *Engine) EnableWindows(items []scan.WindowsCursor) {
+	e.mu.Lock()
+	e.windows = append([]scan.WindowsCursor(nil), items...)
+	roots := []string{e.projects}
+	for _, item := range items {
+		if item.Projects != "" {
+			roots = append(roots, item.Projects)
+		}
+		if item.Home != "" {
+			e.searchRoots = append(e.searchRoots, item.Home)
+		}
+	}
+	e.projectRoots = roots
+	e.discovered = time.Time{}
+	e.mu.Unlock()
+}
+
+// RefreshUsage reloads current-period model usage for the phone.
+func (e *Engine) RefreshUsage() {
+	usage, err := run.CurrentUsage(e.ctx)
+	e.mu.Lock()
+	if err == nil {
+		copied := usage
+		e.usage = &copied
+		e.usageAt = time.Now()
+	}
+	e.mu.Unlock()
+	if err == nil {
+		e.emitSnapshot()
 	}
 }
 
@@ -152,34 +190,51 @@ func (e *Engine) Scan() {
 	roots := append([]string(nil), e.searchRoots...)
 	e.mu.Unlock()
 	if needDiscover {
+		e.mu.Lock()
+		projectRoots := append([]string(nil), e.projectRoots...)
+		windows := append([]scan.WindowsCursor(nil), e.windows...)
+		e.mu.Unlock()
+		if len(projectRoots) == 0 {
+			projectRoots = []string{e.projects}
+		}
 		extra = append(extra, scan.TerminalCWDs(e.projects)...)
 		found := scan.Discover(e.projects, extra, roots)
+		for _, item := range windows {
+			found = append(found, scan.DiscoverWindows(item.Projects, item.Storage, append(roots, item.Home))...)
+		}
 		e.mu.Lock()
 		e.workspaces = found
+		e.projectRoots = projectRoots
 		e.discovered = time.Now()
 		e.mu.Unlock()
 	}
 	e.mu.Lock()
 	workspaces := append([]scan.Workspace(nil), e.workspaces...)
+	projectRoots := append([]string(nil), e.projectRoots...)
 	e.mu.Unlock()
+	if len(projectRoots) == 0 {
+		projectRoots = []string{e.projects}
+	}
 
 	for _, ws := range workspaces {
-		root := filepath.Join(e.projects, ws.ID, "agent-transcripts")
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			continue
-		}
-		for _, ent := range entries {
-			if !ent.IsDir() {
-				continue
-			}
-			id := ent.Name()
-			path := filepath.Join(root, id, id+".jsonl")
-			info, err := os.Stat(path)
+		for _, projectsDir := range projectRoots {
+			root := filepath.Join(projectsDir, ws.ID, "agent-transcripts")
+			entries, err := os.ReadDir(root)
 			if err != nil {
 				continue
 			}
-			e.observeFile(ws, id, path, info)
+			for _, ent := range entries {
+				if !ent.IsDir() {
+					continue
+				}
+				id := ent.Name()
+				path := filepath.Join(root, id, id+".jsonl")
+				info, err := os.Stat(path)
+				if err != nil {
+					continue
+				}
+				e.observeFile(ws, id, path, info)
+			}
 		}
 	}
 	e.mu.Lock()
@@ -190,6 +245,7 @@ func (e *Engine) Scan() {
 	e.groups = groups
 	e.mu.Unlock()
 	e.overlayDaemon()
+	e.overlayStoreTitles()
 	e.emitSnapshot()
 }
 
@@ -227,6 +283,19 @@ func (e *Engine) overlayDaemon() {
 	}
 }
 
+func (e *Engine) overlayStoreTitles() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for id, lv := range e.sessions {
+		if lv == nil {
+			continue
+		}
+		if title := daemon.SessionTitle(id); title != "" {
+			lv.session.Title = title
+		}
+	}
+}
+
 func (e *Engine) liveTurnLocked(lv *live) bool {
 	if lv == nil {
 		return false
@@ -245,7 +314,7 @@ func (e *Engine) observeFile(ws scan.Workspace, id, path string, info os.FileInf
 		}
 		lv = &live{seen: map[string]struct{}{}, session: msg.Session{
 			ID: id, WorkspaceID: ws.ID, Title: title, Status: "idle",
-			UpdatedAt: info.ModTime().UnixMilli(), Source: "ide",
+			UpdatedAt: info.ModTime().UnixMilli(), Source: sessionSource(ws),
 		}}
 		e.sessions[id] = lv
 		e.rememberLocked(id)
@@ -258,7 +327,7 @@ func (e *Engine) observeFile(ws scan.Workspace, id, path string, info os.FileInf
 		lv.session.WorkspaceID = ws.ID
 	}
 	if lv.session.Source == "" {
-		lv.session.Source = "ide"
+		lv.session.Source = sessionSource(ws)
 	}
 	e.mu.Unlock()
 	if unchanged {
@@ -1181,11 +1250,12 @@ func marshalSnapshot(env msg.Envelope) ([]byte, error) {
 		Sessions   []msg.Session   `json:"sessions"`
 		Models     []msg.Model     `json:"models"`
 		Modes      []string        `json:"modes,omitempty"`
+		Usage      *msg.Usage      `json:"usage,omitempty"`
 		Node       bool            `json:"node"`
 	}{
 		Type: "snapshot", CLI: env.CLI, CLIDetail: env.CLIDetail,
 		Workspaces: workspaces, Sessions: sessions, Models: models,
-		Modes: env.Modes, Node: true,
+		Modes: env.Modes, Usage: env.Usage, Node: true,
 	}
 	return json.Marshal(wire)
 }
@@ -1348,21 +1418,29 @@ func hasEvent(events []msg.Event, id string) bool {
 }
 
 func (e *Engine) findTranscript(id string) string {
-	if id == "" || e.projects == "" {
+	if id == "" {
 		return ""
 	}
-	entries, err := os.ReadDir(e.projects)
-	if err != nil {
-		return ""
+	e.mu.Lock()
+	roots := append([]string(nil), e.projectRoots...)
+	e.mu.Unlock()
+	if len(roots) == 0 && e.projects != "" {
+		roots = []string{e.projects}
 	}
-	for _, ent := range entries {
-		if !ent.IsDir() {
+	for _, projects := range roots {
+		entries, err := os.ReadDir(projects)
+		if err != nil {
 			continue
 		}
-		path := filepath.Join(e.projects, ent.Name(), "agent-transcripts", id, id+".jsonl")
-		info, err := os.Stat(path)
-		if err == nil && !info.IsDir() {
-			return path
+		for _, ent := range entries {
+			if !ent.IsDir() {
+				continue
+			}
+			path := filepath.Join(projects, ent.Name(), "agent-transcripts", id, id+".jsonl")
+			info, err := os.Stat(path)
+			if err == nil && !info.IsDir() {
+				return path
+			}
 		}
 	}
 	return ""
@@ -1530,18 +1608,63 @@ func (e *Engine) Snapshot() msg.Envelope {
 		if counts[group.ID] == 0 {
 			continue
 		}
-		env.Workspaces = append(env.Workspaces, msg.Workspace{ID: group.ID, Path: group.Path, Name: group.Name, SessionCount: counts[group.ID]})
+		path := group.File
+		if path == "" {
+			path = group.Path
+		}
+		env.Workspaces = append(env.Workspaces, msg.Workspace{
+			ID: group.ID, Path: path, Name: group.Name, Detail: group.Detail, Kind: "workspace",
+			Host: groupHost(group, e.workspaces), Folders: groupFolders(group), SessionCount: counts[group.ID],
+		})
 	}
 	for _, ws := range e.workspaces {
 		if _, hide := grouped[ws.ID]; hide || counts[ws.ID] == 0 {
 			continue
 		}
-		env.Workspaces = append(env.Workspaces, msg.Workspace{ID: ws.ID, Path: ws.Path, Name: ws.Name, SessionCount: counts[ws.ID]})
+		kind := "folder"
+		host := "wsl"
+		if ws.Host == "windows" {
+			kind = "windows"
+			host = "windows"
+		}
+		folders := []msg.Folder{}
+		if ws.Path != "" {
+			folders = append(folders, msg.Folder{Name: ws.Name, Path: ws.Path})
+		}
+		env.Workspaces = append(env.Workspaces, msg.Workspace{ID: ws.ID, Path: ws.Path, Name: ws.Name, Kind: kind, Host: host, Folders: folders, SessionCount: counts[ws.ID]})
 	}
 	sort.SliceStable(env.Workspaces, func(i, j int) bool {
 		return latest[env.Workspaces[i].ID] > latest[env.Workspaces[j].ID]
 	})
+	if e.usage != nil {
+		copied := *e.usage
+		env.Usage = &copied
+	}
 	return env
+}
+
+func groupFolders(group scan.CodeWorkspace) []msg.Folder {
+	out := make([]msg.Folder, 0, len(group.Folders))
+	for _, folder := range group.Folders {
+		out = append(out, msg.Folder{Name: folder.Name, Path: folder.Path})
+	}
+	return out
+}
+
+func groupHost(group scan.CodeWorkspace, workspaces []scan.Workspace) string {
+	for _, ws := range workspaces {
+		if _, ok := group.Members[ws.ID]; ok && ws.Host == "windows" {
+			return "windows"
+		}
+	}
+	return "wsl"
+}
+
+func sessionSource(ws scan.Workspace) string {
+	if ws.Host == "windows" {
+		return "windows"
+	}
+	return "ide"
 }
 
 func (e *Engine) ensure(id string, roots []string, model, mode, status string) {

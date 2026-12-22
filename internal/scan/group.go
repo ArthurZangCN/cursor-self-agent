@@ -12,7 +12,16 @@ type CodeWorkspace struct {
 	ID      string
 	Name    string
 	Path    string
+	File    string
+	Detail  string
+	Folders []Folder
 	Members map[string]struct{}
+}
+
+// Folder is one code directory listed in a workspace file.
+type Folder struct {
+	Name string
+	Path string
 }
 
 // LoadCodeWorkspaces finds *.code-workspace files next to known project directories
@@ -95,20 +104,64 @@ func readCodeWorkspace(file string) (CodeWorkspace, bool) {
 		if path == "" {
 			continue
 		}
-		if !filepath.IsAbs(path) {
+		if !filepath.IsAbs(path) && WindowsSlug(path) == "" {
 			path = filepath.Join(base, path)
 		}
-		members[Slug(filepath.Clean(path))] = struct{}{}
+		members[ProjectSlug(filepath.Clean(path))] = struct{}{}
 	}
 	if len(members) == 0 {
 		return CodeWorkspace{}, false
 	}
 	return CodeWorkspace{
-		ID:      Slug(file),
+		ID:      ProjectSlug(file),
 		Name:    workspaceDisplayName(file),
 		Path:    base,
+		File:    file,
+		Detail:  memberDetail(doc.Folders, base),
+		Folders: memberFolders(doc.Folders, base),
 		Members: members,
 	}, true
+}
+
+func memberFolders(folders []struct {
+	Path string `json:"path"`
+}, base string) []Folder {
+	var out []Folder
+	for _, folder := range folders {
+		path := folder.Path
+		if path == "" {
+			continue
+		}
+		if !filepath.IsAbs(path) && WindowsSlug(path) == "" {
+			path = filepath.Join(base, path)
+		}
+		name := filepath.Base(path)
+		if name == "" || name == "." || name == string(filepath.Separator) {
+			continue
+		}
+		out = append(out, Folder{Name: name, Path: path})
+	}
+	return out
+}
+
+func memberDetail(folders []struct {
+	Path string `json:"path"`
+}, base string) string {
+	var names []string
+	for _, folder := range folders {
+		path := folder.Path
+		if path == "" {
+			continue
+		}
+		if !filepath.IsAbs(path) && !strings.Contains(path, ":") {
+			path = filepath.Join(base, path)
+		}
+		name := filepath.Base(path)
+		if name != "" && name != "." && name != string(filepath.Separator) {
+			names = append(names, name)
+		}
+	}
+	return strings.Join(names, " · ")
 }
 
 func workspaceDisplayName(file string) string {

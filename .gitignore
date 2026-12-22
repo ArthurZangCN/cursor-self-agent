@@ -10,3 +10,4 @@ ios/.bsp/
 ios/xtool/
 *.xcuserdata
 .DS_Store
+internal/run/catalog_probe_test.go

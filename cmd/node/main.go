@@ -19,6 +19,7 @@ import (
 	"wslbridge/internal/hooks"
 	"wslbridge/internal/msg"
 	"wslbridge/internal/run"
+	"wslbridge/internal/scan"
 )
 
 func main() {
@@ -58,17 +59,31 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	engine := agentd.New(ctx, *projects, *bin, searchRoots)
+	engine.EnableWindows(scan.WindowsCursors())
 	go func() {
 		engine.SetModes(run.DetectModes(*bin))
 		engine.ReplaceCatalog("")
 		for {
 			if engine.EnsureLogin() == nil {
+				engine.RefreshUsage()
 				return
 			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(20 * time.Second):
+			}
+		}
+	}()
+	go func() {
+		ticker := time.NewTicker(2 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				engine.RefreshUsage()
 			}
 		}
 	}()

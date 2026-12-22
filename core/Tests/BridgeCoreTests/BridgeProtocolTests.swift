@@ -39,9 +39,12 @@ final class BridgeProtocolTests: XCTestCase {
     func testSnapshotHistoryEventAndResult() throws {
         var state = BridgeState()
         try BridgeProtocol.apply(Data("""
-        {"type":"snapshot","workspaces":[{"id":"w","path":"/work","name":"work"}],"sessions":[{"id":"s","workspaceId":"w","title":"t","status":"idle","updatedAt":1}],"models":[{"id":"m","name":"M"}]}
+        {"type":"snapshot","workspaces":[{"id":"w","path":"/work/app.code-workspace","name":"app","detail":"one · two","kind":"workspace"}],"sessions":[{"id":"s","workspaceId":"w","title":"t","status":"idle","updatedAt":1}],"models":[{"id":"m","name":"M"}],"usage":{"plan":"Pro","cursorModels":12.5,"otherModels":3}}
         """.utf8), to: &state)
         XCTAssertEqual(state.workspaces.map(\.id), ["w"])
+        XCTAssertEqual(state.workspaces.first?.detail, "one · two")
+        XCTAssertEqual(state.usage?.cursorModels, 12.5)
+        XCTAssertEqual(state.usage?.otherModels, 3)
         XCTAssertEqual(state.sessions.first?.status, "idle")
 
         try BridgeProtocol.apply(Data("""

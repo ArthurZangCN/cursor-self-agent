@@ -28,6 +28,8 @@ final class BridgeModel: ObservableObject {
     @Published private(set) var workspaces: [WorkspaceItem] = []
     @Published private(set) var sessions: [AgentSession] = []
     @Published private(set) var models: [ModelChoice] = []
+    @Published private(set) var usage: UsageInfo?
+    @Published private(set) var hiddenWorkspaceIDs: Set<String> = []
     @Published private(set) var events: [String: [AgentEvent]] = [:]
     @Published private(set) var loadedSessions: Set<String> = []
     @Published private(set) var moreHistory: Set<String> = []
@@ -56,6 +58,7 @@ final class BridgeModel: ObservableObject {
         if let profile {
             restoreCache(profile.id)
         }
+        hiddenWorkspaceIDs = Set(UserDefaults.standard.stringArray(forKey: "hidden-workspaces") ?? [])
         client.setDevice(DeviceIdentity.current())
         client.onState = { [weak self] state in
             self?.mirror(state)
@@ -139,6 +142,33 @@ final class BridgeModel: ObservableObject {
 
     func sessions(in workspaceID: String) -> [AgentSession] {
         client.sessions(in: workspaceID)
+    }
+
+    var visibleWorkspaces: [WorkspaceItem] {
+        workspaces.filter { !hiddenWorkspaceIDs.contains($0.id) }
+    }
+
+    var hiddenWorkspaces: [WorkspaceItem] {
+        workspaces.filter { hiddenWorkspaceIDs.contains($0.id) }
+    }
+
+    func hideWorkspace(_ id: String) {
+        hiddenWorkspaceIDs = hiddenWorkspaceIDs.union([id])
+        persistHiddenWorkspaces()
+    }
+
+    func showWorkspace(_ id: String) {
+        hiddenWorkspaceIDs = hiddenWorkspaceIDs.subtracting([id])
+        persistHiddenWorkspaces()
+    }
+
+    func showAllWorkspaces() {
+        hiddenWorkspaceIDs = []
+        persistHiddenWorkspaces()
+    }
+
+    private func persistHiddenWorkspaces() {
+        UserDefaults.standard.set(Array(hiddenWorkspaceIDs).sorted(), forKey: "hidden-workspaces")
     }
 
     func sendPrompt(workspaceID: String, sessionID: String?, prompt: String, mode: String, model: String, force: Bool, parameters: [[String: String]] = []) {
@@ -234,6 +264,7 @@ final class BridgeModel: ObservableObject {
             workspaces = state.workspaces
             sessions = state.sessions
             models = state.models
+            usage = state.usage
             events = state.events
             loadedSessions = state.loadedSessions
             moreHistory = state.moreHistory
