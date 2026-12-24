@@ -152,7 +152,7 @@ func connect(ctx context.Context, engine *agentd.Engine, url, token string) erro
 		return err
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
-	conn.SetReadLimit(4 << 20)
+	conn.SetReadLimit(32 << 20)
 	log.Printf("connected %s", url)
 	send := make(chan []byte, 256)
 	writeCtx, cancel := context.WithCancel(ctx)

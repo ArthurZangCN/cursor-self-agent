@@ -77,6 +77,17 @@ public struct AgentEvent: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+public struct PromptAttachment: Hashable, Sendable {
+    public var name: String
+    public var mime: String
+    public var data: Data
+    public init(name: String, mime: String, data: Data) {
+        self.name = name
+        self.mime = mime
+        self.data = data
+    }
+}
+
 public struct ModelParameter: Identifiable, Codable, Hashable, Sendable {
     public var id: String
     public var name: String
@@ -204,7 +215,7 @@ public enum BridgeProtocol {
         }
     }
 
-    public static func commandBody(workspaceID: String, sessionID: String?, prompt: String, mode: String, model: String, force: Bool, requestID: String, parameters: [[String: String]] = []) -> [String: Any] {
+    public static func commandBody(workspaceID: String, sessionID: String?, prompt: String, mode: String, model: String, force: Bool, requestID: String, parameters: [[String: String]] = [], attachments: [PromptAttachment] = []) -> [String: Any] {
         var body: [String: Any] = [
             "type": "command",
             "command": sessionID == nil ? "create" : "append",
@@ -216,6 +227,15 @@ public enum BridgeProtocol {
         ]
         if !parameters.isEmpty {
             body["parameters"] = parameters
+        }
+        if !attachments.isEmpty {
+            body["attachments"] = attachments.map { item in
+                [
+                    "name": item.name,
+                    "mime": item.mime,
+                    "data": item.data.base64EncodedString(),
+                ]
+            }
         }
         if let sessionID {
             body["sessionId"] = sessionID
@@ -274,19 +294,12 @@ public enum BridgeProtocol {
                     let have = Set(list.map(\.id))
                     list = incoming.filter { !have.contains($0.id) } + list
                 } else if inbound.ready == true {
-                    // A finished file page is the ordering source. Hook ids that
-                    // arrived earlier are not in the file, and paging cannot
-                    // move past them, so they are not kept in front.
+                    // A finished history page is the ordering source. Hook events
+                    // use different ids and would otherwise be appended after the
+                    // conclusion. Keep only a local prompt the page does not have yet.
                     let incomingText = Set(incoming.map { $0.kind + "\n" + $0.text })
-                    var tail: [AgentEvent] = []
-                    if let index = list.lastIndex(where: { incomingIDs.contains($0.id) }) {
-                        tail = list.suffix(from: list.index(after: index)).filter { event in
-                            !incomingIDs.contains(event.id) && !incomingText.contains(event.kind + "\n" + event.text)
-                        }
-                    } else {
-                        tail = list.filter { event in
-                            event.id.hasPrefix("local-") && !incomingText.contains(event.kind + "\n" + event.text)
-                        }
+                    let tail = list.filter { event in
+                        event.id.hasPrefix("local-") && !incomingText.contains(event.kind + "\n" + event.text)
                     }
                     list = incoming + tail
                 } else if list.isEmpty {
@@ -418,7 +431,7 @@ public final class BridgeClient {
             authorizeDevice = false
         }
         let socket = session.webSocketTask(with: request)
-        socket.maximumMessageSize = 16 * 1024 * 1024
+        socket.maximumMessageSize = 32 * 1024 * 1024
         task = socket
         socket.resume()
         state.connected = false
@@ -506,9 +519,9 @@ public final class BridgeClient {
         ])
     }
 
-    public func sendPrompt(workspaceID: String, sessionID: String?, prompt: String, mode: String, model: String, force: Bool, parameters: [[String: String]] = []) {
+    public func sendPrompt(workspaceID: String, sessionID: String?, prompt: String, mode: String, model: String, force: Bool, parameters: [[String: String]] = [], attachments: [PromptAttachment] = []) {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
+        guard !text.isEmpty || !attachments.isEmpty else {
             state.lastResult = "请输入内容"
             publish()
             return
@@ -519,7 +532,12 @@ public final class BridgeClient {
             return
         }
         if let sessionID, !sessionID.isEmpty {
-            let event = AgentEvent(id: "local-\(UUID().uuidString)", sessionId: sessionID, kind: "user", text: text, at: Int64(Date().timeIntervalSince1970 * 1000))
+            var shown = text
+            if !attachments.isEmpty {
+                let names = attachments.map(\.name).joined(separator: "、")
+                shown = shown.isEmpty ? "附件：\(names)" : "\(shown)\n附件：\(names)"
+            }
+            let event = AgentEvent(id: "local-\(UUID().uuidString)", sessionId: sessionID, kind: "user", text: shown, at: Int64(Date().timeIntervalSince1970 * 1000))
             var list = state.events[sessionID] ?? []
             list.append(event)
             state.events[sessionID] = list
@@ -529,7 +547,7 @@ public final class BridgeClient {
             }
             publish()
         }
-        send(BridgeProtocol.commandBody(workspaceID: workspaceID, sessionID: sessionID, prompt: text, mode: mode, model: model, force: force, requestID: UUID().uuidString, parameters: parameters), reportFailure: true)
+        send(BridgeProtocol.commandBody(workspaceID: workspaceID, sessionID: sessionID, prompt: text, mode: mode, model: model, force: force, requestID: UUID().uuidString, parameters: parameters, attachments: attachments), reportFailure: true)
     }
 
     public func apply(_ data: Data) throws {

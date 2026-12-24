@@ -68,7 +68,14 @@ final class BridgeProtocolTests: XCTestCase {
         try BridgeProtocol.apply(Data("""
         {"type":"history","sessionId":"s","events":[{"id":"h","sessionId":"s","kind":"user","text":"hi","at":1},{"id":"a","sessionId":"s","kind":"assistant","text":"ok","at":2}],"ready":true,"hasMore":true}
         """.utf8), to: &state)
-        XCTAssertEqual(state.events["s"]?.map(\.id), ["h", "a", "live"])
+        XCTAssertEqual(state.events["s"]?.map(\.id), ["h", "a"])
+        try BridgeProtocol.apply(Data("""
+        {"type":"event","event":{"id":"local-1","sessionId":"s","kind":"user","text":"下一句","at":10}}
+        """.utf8), to: &state)
+        try BridgeProtocol.apply(Data("""
+        {"type":"history","sessionId":"s","events":[{"id":"h","sessionId":"s","kind":"user","text":"hi","at":1},{"id":"a","sessionId":"s","kind":"assistant","text":"ok","at":2}],"ready":true,"hasMore":true}
+        """.utf8), to: &state)
+        XCTAssertEqual(state.events["s"]?.map(\.id), ["h", "a", "local-1"])
         XCTAssertTrue(state.moreHistory.contains("s"))
         XCTAssertTrue(state.loadedSessions.contains("s"))
         XCTAssertEqual(state.workspaces.first?.sessionCount, nil)
@@ -98,5 +105,19 @@ final class BridgeProtocolTests: XCTestCase {
         XCTAssertEqual(appended["command"] as? String, "append")
         XCTAssertEqual(appended["sessionId"] as? String, "s")
         XCTAssertNil(appended["workspaceId"])
+
+        let attached = BridgeProtocol.commandBody(
+            workspaceID: "w",
+            sessionID: "s",
+            prompt: "",
+            mode: "agent",
+            model: "",
+            force: false,
+            requestID: "r3",
+            attachments: [PromptAttachment(name: "a.txt", mime: "text/plain", data: Data("hi".utf8))]
+        )
+        let files = try XCTUnwrap(attached["attachments"] as? [[String: String]])
+        XCTAssertEqual(files.first?["name"], "a.txt")
+        XCTAssertEqual(files.first?["data"], Data("hi".utf8).base64EncodedString())
     }
 }

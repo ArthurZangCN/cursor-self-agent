@@ -227,6 +227,16 @@ func TestStoreRunningClearsAfterFileWindow(t *testing.T) {
 	}
 }
 
+func TestFailedToolHookStaysAToolCall(t *testing.T) {
+	e := New(context.Background(), t.TempDir(), "cursor-agent", nil)
+	e.Hook([]byte(`{"hook_event_name":"sessionStart","conversation_id":"abc","workspace_roots":["/tmp/phonews/repo"]}`))
+	e.Hook([]byte(`{"hook_event_name":"postToolUseFailure","conversation_id":"abc","tool_name":"Read","tool_input":{"path":"/tmp/missing"}}`))
+	events := e.History("abc")
+	if len(events) != 1 || events[0].Kind != "tool" {
+		t.Fatalf("failed tool should stay a tool call, got %+v", events)
+	}
+}
+
 func TestSameSessionIsListedOnce(t *testing.T) {
 	e := New(context.Background(), t.TempDir(), "cursor-agent", nil)
 	body := []byte(`{"hook_event_name":"sessionStart","conversation_id":"abc","workspace_roots":["/tmp/phonews/repo"]}`)

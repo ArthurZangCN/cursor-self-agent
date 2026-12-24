@@ -1,7 +1,6 @@
 import BridgeCore
 import Foundation
 import SwiftUI
-import UIKit
 
 struct RelayProfile: Identifiable, Codable, Hashable {
     var id: UUID
@@ -43,6 +42,7 @@ final class BridgeModel: ObservableObject {
     private var activeID: UUID?
     private let profilesKey = "relay-profiles"
     private let activeKey = "relay-active"
+    private static weak var activeModel: BridgeModel?
 
     init() {
         let loaded = Self.loadProfiles()
@@ -65,11 +65,17 @@ final class BridgeModel: ObservableObject {
         }
         if profile != nil {
             client.connect()
-            ConnectionKeepAlive.start()
         }
         if profiles.contains(where: { !$0.token.isEmpty }) {
             persistProfiles()
         }
+        Self.activeModel = self
+    }
+
+    static func backgroundRefresh() {
+        activeModel?.ensureConnected()
+        activeModel?.refresh()
+        activeModel?.refreshSavedStatus()
     }
 
     func connect() {
@@ -96,7 +102,6 @@ final class BridgeModel: ObservableObject {
         client.setServer(raw)
         client.setToken(secret)
         client.connect(login: true)
-        ConnectionKeepAlive.start()
         checkUpdate()
     }
 
@@ -110,7 +115,6 @@ final class BridgeModel: ObservableObject {
         client.setServer(profile.url)
         client.setToken(profile.token)
         client.connect(login: true)
-        ConnectionKeepAlive.start()
         checkUpdate()
         showConnect = false
     }
@@ -171,12 +175,12 @@ final class BridgeModel: ObservableObject {
         UserDefaults.standard.set(Array(hiddenWorkspaceIDs).sorted(), forKey: "hidden-workspaces")
     }
 
-    func sendPrompt(workspaceID: String, sessionID: String?, prompt: String, mode: String, model: String, force: Bool, parameters: [[String: String]] = []) {
+    func sendPrompt(workspaceID: String, sessionID: String?, prompt: String, mode: String, model: String, force: Bool, parameters: [[String: String]] = [], attachments: [PromptAttachment] = []) {
         if let note = unsupported(mode) {
             lastResult = note
             return
         }
-        client.sendPrompt(workspaceID: workspaceID, sessionID: sessionID, prompt: prompt, mode: mode, model: model, force: force, parameters: parameters)
+        client.sendPrompt(workspaceID: workspaceID, sessionID: sessionID, prompt: prompt, mode: mode, model: model, force: force, parameters: parameters, attachments: attachments)
     }
 
     func unsupported(_ mode: String) -> String? {

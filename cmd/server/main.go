@@ -203,7 +203,7 @@ func serve(h *hub.Hub, devices *deviceBook, w http.ResponseWriter, r *http.Reque
 		log.Printf("accept: %v", err)
 		return
 	}
-	conn.SetReadLimit(4 << 20)
+	conn.SetReadLimit(32 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	defer conn.Close(websocket.StatusNormalClosure, "")

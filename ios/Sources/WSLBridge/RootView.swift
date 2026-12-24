@@ -1,6 +1,8 @@
 import BridgeCore
+import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct RootView: View {
     @EnvironmentObject private var model: BridgeModel
@@ -29,10 +31,16 @@ struct RootView: View {
             case .active:
                 ConnectionKeepAlive.endBackgroundWindow()
                 model.ensureConnected()
+                model.refresh()
                 model.refreshSavedStatus()
             case .background:
-                ConnectionKeepAlive.start()
                 ConnectionKeepAlive.beginBackgroundWindow()
+                model.refresh()
+                ConnectionKeepAlive.scheduleRefresh()
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    ConnectionKeepAlive.endBackgroundWindow()
+                }
             default:
                 break
             }
@@ -436,6 +444,9 @@ struct SessionDetail: View {
     @State private var holdID: String?
     @State private var viewportHeight: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
+    @State private var attachments: [DraftAttachment] = []
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showFiles = false
     @FocusState private var inputFocused: Bool
 
     var body: some View {
@@ -583,7 +594,24 @@ struct SessionDetail: View {
                     .foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            AttachmentStrip(items: $attachments)
             HStack(alignment: .bottom, spacing: 8) {
+                PhotosPicker(selection: $photoItems, maxSelectionCount: AttachPick.maxCount, matching: .images) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 18))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 28, height: 28)
+                }
+                .accessibilityLabel("照片")
+                Button {
+                    showFiles = true
+                } label: {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 18))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 28, height: 28)
+                }
+                .accessibilityLabel("文件")
                 TextField(running ? "引导当前这轮" : "在这个会话里继续", text: $draft, axis: .vertical)
                     .font(Theme.body)
                     .lineLimit(1...5)
@@ -597,10 +625,18 @@ struct SessionDetail: View {
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.system(size: 26))
-                        .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Theme.faint : Theme.accent)
+                        .foregroundStyle(canSend ? Theme.accent : Theme.faint)
                 }
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!canSend)
                 .accessibilityLabel(running ? "引导" : "发送")
+            }
+            .onChange(of: photoItems) { _, items in
+                Task { await addPhotos(items) }
+            }
+            .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result {
+                    addFiles(urls)
+                }
             }
             ComposerBar(mode: $mode, modelID: $modelID, parameterValues: $parameterValues)
         }
@@ -625,9 +661,37 @@ struct SessionDetail: View {
         model.loadOlder(sessionID, before: first)
     }
 
+    private var canSend: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+    }
+
+    private func addPhotos(_ items: [PhotosPickerItem]) async {
+        var next = attachments
+        for item in items {
+            guard next.count < AttachPick.maxCount else { break }
+            guard let data = try? await item.loadTransferable(type: Data.self),
+                  let photo = AttachPick.compressPhoto(data, name: "photo.jpg") else { continue }
+            if AttachPick.totalBytes(next) + photo.data.count > AttachPick.maxTotal { break }
+            next.append(photo)
+        }
+        attachments = next
+        photoItems = []
+    }
+
+    private func addFiles(_ urls: [URL]) {
+        var next = attachments
+        for url in urls {
+            guard next.count < AttachPick.maxCount else { break }
+            guard let file = AttachPick.loadFile(url) else { continue }
+            if AttachPick.totalBytes(next) + file.data.count > AttachPick.maxTotal { break }
+            next.append(file)
+        }
+        attachments = next
+    }
+
     private func send(_ proxy: ScrollViewProxy) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard canSend else { return }
         model.sendPrompt(
             workspaceID: workspaceID,
             sessionID: sessionID,
@@ -635,9 +699,11 @@ struct SessionDetail: View {
             mode: mode,
             model: modelID,
             force: force,
-            parameters: parameterPayload(modelID: modelID, values: parameterValues, models: model.models)
+            parameters: parameterPayload(modelID: modelID, values: parameterValues, models: model.models),
+            attachments: AttachPick.payload(attachments)
         )
         draft = ""
+        attachments = []
         stickToBottom = true
         scrollToBottom(proxy, animated: true)
         inputFocused = true
@@ -692,6 +758,9 @@ struct ComposeSheet: View {
     @State private var modelID = ""
     @State private var parameterValues: [String: String] = [:]
     @State private var force = false
+    @State private var attachments: [DraftAttachment] = []
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showFiles = false
 
     var body: some View {
         NavigationStack {
@@ -703,6 +772,19 @@ struct ComposeSheet: View {
                     .frame(minHeight: 120)
                     .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .foregroundStyle(Theme.text)
+                AttachmentStrip(items: $attachments)
+                HStack(spacing: 12) {
+                    PhotosPicker(selection: $photoItems, maxSelectionCount: AttachPick.maxCount, matching: .images) {
+                        Label("照片", systemImage: "photo")
+                    }
+                    Button {
+                        showFiles = true
+                    } label: {
+                        Label("文件", systemImage: "paperclip")
+                    }
+                }
+                .font(Theme.meta)
+                .foregroundStyle(Theme.accent)
                 ComposerBar(mode: $mode, modelID: $modelID, parameterValues: $parameterValues)
                 Toggle("自动批准命令", isOn: $force)
                     .font(Theme.body)
@@ -722,12 +804,44 @@ struct ComposeSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("发送") { submit() }
-                        .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty)
                 }
             }
             .onAppear { model.refreshModels() }
+            .onChange(of: photoItems) { _, items in
+                Task { await addPhotos(items) }
+            }
+            .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result {
+                    addFiles(urls)
+                }
+            }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func addPhotos(_ items: [PhotosPickerItem]) async {
+        var next = attachments
+        for item in items {
+            guard next.count < AttachPick.maxCount else { break }
+            guard let data = try? await item.loadTransferable(type: Data.self),
+                  let photo = AttachPick.compressPhoto(data, name: "photo.jpg") else { continue }
+            if AttachPick.totalBytes(next) + photo.data.count > AttachPick.maxTotal { break }
+            next.append(photo)
+        }
+        attachments = next
+        photoItems = []
+    }
+
+    private func addFiles(_ urls: [URL]) {
+        var next = attachments
+        for url in urls {
+            guard next.count < AttachPick.maxCount else { break }
+            guard let file = AttachPick.loadFile(url) else { continue }
+            if AttachPick.totalBytes(next) + file.data.count > AttachPick.maxTotal { break }
+            next.append(file)
+        }
+        attachments = next
     }
 
     private func submit() {
@@ -738,7 +852,8 @@ struct ComposeSheet: View {
             mode: mode,
             model: modelID,
             force: force,
-            parameters: parameterPayload(modelID: modelID, values: parameterValues, models: model.models)
+            parameters: parameterPayload(modelID: modelID, values: parameterValues, models: model.models),
+            attachments: AttachPick.payload(attachments)
         )
         dismiss()
     }

@@ -521,12 +521,8 @@ func (e *Engine) Hook(body []byte) []byte {
 		e.add(id, "assistant", text, true)
 	case "preToolUse", "postToolUse", "postToolUseFailure":
 		tool, _ := raw["tool_name"].(string)
-		kind := "tool"
-		if name == "postToolUseFailure" {
-			kind = "error"
-		}
 		e.ensure(id, roots, model, mode, "running")
-		e.add(id, kind, strings.TrimSpace(tool+" "+compact(raw["tool_input"])), true)
+		e.add(id, "tool", strings.TrimSpace(tool+" "+compact(raw["tool_input"])), true)
 		if extra := e.takePending(id); extra != "" {
 			return steerContext(extra)
 		}
@@ -596,11 +592,6 @@ func (e *Engine) Command(env msg.Envelope) {
 }
 
 func (e *Engine) append(env msg.Envelope) {
-	prompt := strings.TrimSpace(env.Prompt)
-	if prompt == "" {
-		e.result(env.RequestID, false, env.SessionID, "请输入内容")
-		return
-	}
 	e.mu.Lock()
 	lv := e.sessions[env.SessionID]
 	source := "ide"
@@ -615,6 +606,12 @@ func (e *Engine) append(env msg.Envelope) {
 		e.result(env.RequestID, false, env.SessionID, "没有这个会话")
 		return
 	}
+	prompt, err := e.preparePrompt(env, ws)
+	if err != nil {
+		e.result(env.RequestID, false, env.SessionID, err.Error())
+		return
+	}
+	env.Prompt = prompt
 	if e.sendDaemon(env) {
 		return
 	}
@@ -660,6 +657,9 @@ func (e *Engine) sendDaemon(env msg.Envelope) bool {
 		return false
 	}
 	prompt := strings.TrimSpace(env.Prompt)
+	if prompt == "" {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
 	defer cancel()
 	modelID := strings.TrimSpace(env.Model)
@@ -772,11 +772,12 @@ func (e *Engine) followDaemon(id string) {
 }
 
 func (e *Engine) create(env msg.Envelope) {
-	prompt := strings.TrimSpace(env.Prompt)
-	if prompt == "" {
-		e.result(env.RequestID, false, "", "请输入内容")
+	prompt, err := e.preparePrompt(env, env.WorkspaceID)
+	if err != nil {
+		e.result(env.RequestID, false, "", err.Error())
 		return
 	}
+	env.Prompt = prompt
 	if detail := e.modeError(env.Mode); detail != "" {
 		e.result(env.RequestID, false, "", detail)
 		return

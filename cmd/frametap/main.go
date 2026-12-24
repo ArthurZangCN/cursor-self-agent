@@ -34,7 +34,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
-	conn.SetReadLimit(4 << 20)
+	conn.SetReadLimit(32 << 20)
 	var sessionID string
 	for {
 		_, b, err := conn.Read(ctx)
