@@ -300,16 +300,13 @@ func (e *Engine) observeStores() {
 		if item.Title != "" {
 			lv.session.Title = item.Title
 		}
-		updated := item.UpdatedAtMs
-		if !item.ModTime.IsZero() && item.ModTime.UnixMilli() > updated {
-			updated = item.ModTime.UnixMilli()
+		if item.UpdatedAtMs > 0 {
+			lv.session.UpdatedAt = item.UpdatedAtMs
 		}
-		if updated > lv.session.UpdatedAt {
-			lv.session.UpdatedAt = updated
-		}
-		if !item.ModTime.IsZero() && now.Sub(item.ModTime) < storeLiveWindow {
+		hookFresh := lv.hookStatus == "running" && time.Since(time.UnixMilli(lv.hookAt)) < 20*time.Second
+		if (!item.ModTime.IsZero() && now.Sub(item.ModTime) < storeLiveWindow) || hookFresh {
 			lv.session.Status = "running"
-		} else if lv.path == "" && lv.session.Status == "running" && !e.liveTurnLocked(lv) {
+		} else if lv.path == "" && lv.session.Status == "running" {
 			lv.session.Status = "idle"
 		}
 		e.mu.Unlock()
@@ -390,7 +387,7 @@ func (e *Engine) overlayDaemon() {
 
 func (e *Engine) overlayStoreTitles() {
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	var missing []string
 	for id, lv := range e.sessions {
 		if lv == nil {
 			continue
@@ -399,6 +396,25 @@ func (e *Engine) overlayStoreTitles() {
 			continue
 		}
 		if title := daemon.SessionTitle(id); title != "" {
+			lv.session.Title = title
+			continue
+		}
+		missing = append(missing, id)
+	}
+	e.mu.Unlock()
+	titles := map[string]string{}
+	for _, id := range missing {
+		if title := daemon.PreviewTitle(id); title != "" {
+			titles[id] = title
+		}
+	}
+	if len(titles) == 0 {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for id, title := range titles {
+		if lv := e.sessions[id]; lv != nil && (lv.session.Title == "" || isShortID(lv.session.Title, id)) {
 			lv.session.Title = title
 		}
 	}
@@ -409,7 +425,7 @@ func (e *Engine) liveTurnLocked(lv *live) bool {
 		return false
 	}
 	hookAge := time.Since(time.UnixMilli(lv.hookAt))
-	return turnIsLive(lv.session.Status, lv.hookStatus, hookAge)
+	return lv.hookStatus == "running" && hookAge >= 0 && hookAge < 20*time.Second
 }
 
 func (e *Engine) observeFile(ws scan.Workspace, id, path string, info os.FileInfo) {

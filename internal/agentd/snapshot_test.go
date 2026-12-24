@@ -144,6 +144,9 @@ func TestScanSeesStoreSessionWithoutTranscript(t *testing.T) {
 	if lv.session.Title != "windows live" || lv.session.WorkspaceID != "d-demo-app" || lv.session.Source != "windows" {
 		t.Fatalf("session %+v", lv.session)
 	}
+	if lv.session.UpdatedAt != 1700000000000 {
+		t.Fatalf("updatedAt %d", lv.session.UpdatedAt)
+	}
 	if lv.session.Status != "running" {
 		t.Fatalf("status %s", lv.session.Status)
 	}
@@ -153,6 +156,74 @@ func TestScanSeesStoreSessionWithoutTranscript(t *testing.T) {
 	}
 	if len(snap.Workspaces) != 1 || snap.Workspaces[0].Host != "windows" {
 		t.Fatalf("snapshot workspaces %+v", snap.Workspaces)
+	}
+}
+
+func TestStoreSessionDateIgnoresFileMtime(t *testing.T) {
+	sessions := t.TempDir()
+	t.Setenv("GROK_DAEMON_SESSIONS", sessions)
+	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	dir := filepath.Join(sessions, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := []byte(`{"sessionId":"` + id + `","title":"old windows chat","workspacePaths":["D:\\demo-app"],"isArchived":false,"updatedAtMs":1700000000000}`)
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(dir, "session.sqlite")
+	if err := os.WriteFile(db, []byte("sqlite"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := os.Chtimes(filepath.Join(dir, "meta.json"), now, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(db, now, now); err != nil {
+		t.Fatal(err)
+	}
+	e := New(context.Background(), t.TempDir(), "cursor-agent", nil)
+	e.Scan()
+	lv := e.sessions[id]
+	if lv == nil {
+		t.Fatal("missing store session")
+	}
+	if lv.session.UpdatedAt != 1700000000000 {
+		t.Fatalf("updatedAt %d", lv.session.UpdatedAt)
+	}
+}
+
+func TestStoreRunningClearsAfterFileWindow(t *testing.T) {
+	sessions := t.TempDir()
+	t.Setenv("GROK_DAEMON_SESSIONS", sessions)
+	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	dir := filepath.Join(sessions, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := []byte(`{"sessionId":"` + id + `","title":"review chat","workspacePaths":["/srv/demo-app"],"isArchived":false,"updatedAtMs":1700000000000}`)
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(dir, "session.sqlite")
+	if err := os.WriteFile(db, []byte("sqlite"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New(context.Background(), t.TempDir(), "cursor-agent", nil)
+	e.Scan()
+	if e.sessions[id] == nil || e.sessions[id].session.Status != "running" {
+		t.Fatalf("fresh store should look running, got %+v", e.sessions[id])
+	}
+	old := time.Now().Add(-3 * time.Minute)
+	if err := os.Chtimes(filepath.Join(dir, "meta.json"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(db, old, old); err != nil {
+		t.Fatal(err)
+	}
+	e.Scan()
+	if e.sessions[id].session.Status != "idle" {
+		t.Fatalf("status %s", e.sessions[id].session.Status)
 	}
 }
 

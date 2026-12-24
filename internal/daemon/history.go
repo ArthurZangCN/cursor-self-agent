@@ -184,6 +184,93 @@ func SessionTitle(sessionID string) string {
 	return sessionTitle(sessionDir(sessionID))
 }
 
+// PreviewTitle uses the first visible user prompt when metadata has no title.
+func PreviewTitle(sessionID string) string {
+	if sessionID == "" || !HasStore(sessionID) {
+		return ""
+	}
+	dbPath := filepath.Join(sessionDir(sessionID), "session.sqlite")
+	rows, err := promptBlobsHead(dbPath, 20)
+	if err != nil {
+		return ""
+	}
+	for _, row := range rows {
+		line, ok := jsonlLine(row.key, row.blob)
+		if !ok {
+			continue
+		}
+		var raw map[string]any
+		if json.Unmarshal([]byte(line), &raw) != nil {
+			continue
+		}
+		role, _ := raw["role"].(string)
+		if role != "user" {
+			continue
+		}
+		text := promptText(raw)
+		visible := scan.VisibleText(text)
+		if visible == "" {
+			continue
+		}
+		visible = strings.Join(strings.Fields(strings.ReplaceAll(visible, "\n", " ")), " ")
+		if len([]rune(visible)) > 80 {
+			visible = string([]rune(visible)[:80])
+		}
+		return visible
+	}
+	return ""
+}
+
+func promptText(raw map[string]any) string {
+	msg, _ := raw["message"].(map[string]any)
+	content := raw["content"]
+	if msg != nil && msg["content"] != nil {
+		content = msg["content"]
+	}
+	switch value := content.(type) {
+	case string:
+		return value
+	case []any:
+		var parts []string
+		for _, item := range value {
+			block, _ := item.(map[string]any)
+			if block == nil {
+				continue
+			}
+			if text, _ := block["text"].(string); text != "" {
+				parts = append(parts, text)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return ""
+}
+
+func promptBlobsHead(dbPath string, limit int) ([]promptBlob, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	promptSQL := fmt.Sprintf("select key, value from cursorDiskKV where key like 'agentHost:prompt:%%' order by key limit %d", limit)
+	query := "select p.key, hex(b.value) from (" + promptSQL + ") p join cursorDiskKV b on b.key = 'agentKv:blob:' || lower(hex(p.value)) order by p.key;"
+	lines, err := sqliteLines(dbPath, query)
+	if err != nil {
+		return nil, err
+	}
+	var out []promptBlob
+	for _, line := range lines {
+		key, blobHex, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		blob, err := hex.DecodeString(blobHex)
+		if err != nil || len(blob) == 0 {
+			continue
+		}
+		out = append(out, promptBlob{key: key, blob: blob})
+	}
+	return out, nil
+}
+
 func sessionTitle(dir string) string {
 	raw, err := os.ReadFile(filepath.Join(dir, "meta.json"))
 	if err != nil {
