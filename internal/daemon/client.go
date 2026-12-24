@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"wslbridge/internal/msg"
@@ -85,10 +86,24 @@ func scanWindowsSessions() []string {
 	return out
 }
 
+var (
+	sessionDirMu    sync.Mutex
+	sessionDirCache = map[string]string{}
+)
+
 func sessionDir(sessionID string) string {
+	sessionDirMu.Lock()
+	if dir, ok := sessionDirCache[sessionID]; ok {
+		sessionDirMu.Unlock()
+		return dir
+	}
+	sessionDirMu.Unlock()
 	for _, root := range SessionRoots() {
 		dir := filepath.Join(root, sessionID)
 		if _, err := os.Stat(filepath.Join(dir, "session.sqlite")); err == nil {
+			sessionDirMu.Lock()
+			sessionDirCache[sessionID] = dir
+			sessionDirMu.Unlock()
 			return dir
 		}
 	}

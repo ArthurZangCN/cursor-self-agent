@@ -71,6 +71,20 @@ func ProjectSlug(path string) string {
 	return Slug(path)
 }
 
+// MountWindowsPath maps a Windows path onto the WSL drive mount.
+func MountWindowsPath(path string) string {
+	drive, rest, ok := splitWindowsPath(path)
+	if !ok {
+		return ""
+	}
+	rest = strings.ReplaceAll(rest, "\\", "/")
+	rest = strings.Trim(rest, "/")
+	if rest == "" {
+		return "/mnt/" + drive
+	}
+	return "/mnt/" + drive + "/" + rest
+}
+
 // WindowsSlug matches Cursor's Windows ~/.cursor/projects directory name.
 func WindowsSlug(path string) string {
 	drive, rest, ok := splitWindowsPath(path)

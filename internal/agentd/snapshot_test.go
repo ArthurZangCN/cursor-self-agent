@@ -12,6 +12,7 @@ import (
 )
 
 func TestSessionTimeComesFromTranscript(t *testing.T) {
+	t.Setenv("GROK_DAEMON_SESSIONS", t.TempDir())
 	dir := t.TempDir()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	folder := filepath.Join(dir, "ws", "agent-transcripts", id)
@@ -50,6 +51,7 @@ func TestSessionTimeComesFromTranscript(t *testing.T) {
 }
 
 func TestSnapshotWindowShowsNewestTen(t *testing.T) {
+	t.Setenv("GROK_DAEMON_SESSIONS", t.TempDir())
 	dir := t.TempDir()
 	base := time.Now().Add(-24 * time.Hour)
 	var newest string
@@ -115,6 +117,42 @@ func TestPageWindowKeepsOlderIdentity(t *testing.T) {
 	unknown, unknownMore := pageWindow(all, "missing", 40)
 	if !unknownMore || len(unknown) != 40 || unknown[0].ID != "l-20" {
 		t.Fatalf("unknown cursor %+v more %v", unknown[0].ID, unknownMore)
+	}
+}
+
+func TestScanSeesStoreSessionWithoutTranscript(t *testing.T) {
+	sessions := t.TempDir()
+	t.Setenv("GROK_DAEMON_SESSIONS", sessions)
+	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	dir := filepath.Join(sessions, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := []byte(`{"sessionId":"` + id + `","title":"windows live","workspacePaths":["D:\\demo-app"],"isArchived":false,"updatedAtMs":1700000000000}`)
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "session.sqlite"), []byte("sqlite"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New(context.Background(), t.TempDir(), "cursor-agent", nil)
+	e.Scan()
+	lv := e.sessions[id]
+	if lv == nil {
+		t.Fatal("missing store session")
+	}
+	if lv.session.Title != "windows live" || lv.session.WorkspaceID != "d-demo-app" || lv.session.Source != "windows" {
+		t.Fatalf("session %+v", lv.session)
+	}
+	if lv.session.Status != "running" {
+		t.Fatalf("status %s", lv.session.Status)
+	}
+	snap := e.Snapshot()
+	if len(snap.Sessions) != 1 || snap.Sessions[0].ID != id {
+		t.Fatalf("snapshot sessions %+v", snap.Sessions)
+	}
+	if len(snap.Workspaces) != 1 || snap.Workspaces[0].Host != "windows" {
+		t.Fatalf("snapshot workspaces %+v", snap.Workspaces)
 	}
 }
 

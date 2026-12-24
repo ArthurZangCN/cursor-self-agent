@@ -237,6 +237,7 @@ func (e *Engine) Scan() {
 			}
 		}
 	}
+	e.observeStores()
 	e.mu.Lock()
 	current := append([]scan.Workspace(nil), e.workspaces...)
 	e.mu.Unlock()
@@ -247,6 +248,110 @@ func (e *Engine) Scan() {
 	e.overlayDaemon()
 	e.overlayStoreTitles()
 	e.emitSnapshot()
+}
+
+const storeLiveWindow = 2 * time.Minute
+
+// observeStores lists daemon sessions that never wrote an IDE jsonl transcript.
+func (e *Engine) observeStores() {
+	now := time.Now()
+	for _, item := range daemon.ListStores() {
+		if item.Archived || item.ID == "" || len(item.WorkspacePaths) == 0 {
+			continue
+		}
+		e.mu.Lock()
+		ws := e.matchStoreWorkspaceLocked(item.WorkspacePaths)
+		if ws.ID == "" {
+			e.mu.Unlock()
+			continue
+		}
+		found := false
+		for _, existing := range e.workspaces {
+			if existing.ID == ws.ID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			e.workspaces = append(e.workspaces, ws)
+		}
+		lv := e.sessions[item.ID]
+		if lv == nil {
+			title := item.Title
+			if title == "" {
+				title = item.ID
+				if len(title) > 8 {
+					title = title[:8]
+				}
+			}
+			lv = &live{seen: map[string]struct{}{}, session: msg.Session{
+				ID: item.ID, WorkspaceID: ws.ID, Title: title, Status: "idle",
+				UpdatedAt: item.UpdatedAtMs, Source: sessionSource(ws),
+			}}
+			e.sessions[item.ID] = lv
+			e.rememberLocked(item.ID)
+		}
+		if lv.session.WorkspaceID == "" {
+			lv.session.WorkspaceID = ws.ID
+		}
+		if lv.session.Source == "" {
+			lv.session.Source = sessionSource(ws)
+		}
+		if item.Title != "" {
+			lv.session.Title = item.Title
+		}
+		updated := item.UpdatedAtMs
+		if !item.ModTime.IsZero() && item.ModTime.UnixMilli() > updated {
+			updated = item.ModTime.UnixMilli()
+		}
+		if updated > lv.session.UpdatedAt {
+			lv.session.UpdatedAt = updated
+		}
+		if !item.ModTime.IsZero() && now.Sub(item.ModTime) < storeLiveWindow {
+			lv.session.Status = "running"
+		} else if lv.path == "" && lv.session.Status == "running" && !e.liveTurnLocked(lv) {
+			lv.session.Status = "idle"
+		}
+		e.mu.Unlock()
+	}
+}
+
+func (e *Engine) matchStoreWorkspaceLocked(paths []string) scan.Workspace {
+	for _, path := range paths {
+		id := scan.ProjectSlug(path)
+		if id == "" {
+			continue
+		}
+		for _, ws := range e.workspaces {
+			if ws.ID == id {
+				return ws
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return scan.Workspace{}
+	}
+	return workspaceFromStorePath(paths[0])
+}
+
+func workspaceFromStorePath(path string) scan.Workspace {
+	if slug := scan.WindowsSlug(path); slug != "" {
+		mount := scan.MountWindowsPath(path)
+		if mount == "" {
+			mount = path
+		}
+		name := filepath.Base(strings.ReplaceAll(strings.ReplaceAll(path, "\\", "/"), ":", ""))
+		if name == "" || name == "." || name == "/" {
+			name = slug
+		}
+		return scan.Workspace{ID: slug, Path: mount, Name: name, Host: "windows"}
+	}
+	id := scan.Slug(path)
+	name := filepath.Base(path)
+	if name == "" || name == "." || name == "/" {
+		name = id
+	}
+	return scan.Workspace{ID: id, Path: path, Name: name}
 }
 
 func (e *Engine) overlayDaemon() {
@@ -288,6 +393,9 @@ func (e *Engine) overlayStoreTitles() {
 	defer e.mu.Unlock()
 	for id, lv := range e.sessions {
 		if lv == nil {
+			continue
+		}
+		if lv.session.Title != "" && !isShortID(lv.session.Title, id) {
 			continue
 		}
 		if title := daemon.SessionTitle(id); title != "" {
@@ -1021,6 +1129,11 @@ func (e *Engine) expireRunning(id, path string) {
 	if path != "" {
 		if tr, err := scan.ParseFile(path, id, time.Now()); err == nil && tr.Status != "" {
 			status = tr.Status
+		}
+	}
+	if status != "running" {
+		if mod := daemon.StoreModTime(id); !mod.IsZero() && time.Since(mod) < storeLiveWindow {
+			status = "running"
 		}
 	}
 	if status == "running" {

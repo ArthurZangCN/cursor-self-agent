@@ -13,6 +13,7 @@ import (
 )
 
 func TestIdleIDEAppendRunsChosenModel(t *testing.T) {
+	t.Setenv("GROK_DAEMON_SESSIONS", t.TempDir())
 	dir := t.TempDir()
 	workspace := filepath.Join(dir, "repo")
 	if err := os.MkdirAll(workspace, 0o755); err != nil {

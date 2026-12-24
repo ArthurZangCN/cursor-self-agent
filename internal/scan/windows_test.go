@@ -3,6 +3,9 @@ package scan
 import "testing"
 
 func TestWindowsSlugAndMountPath(t *testing.T) {
+	if got := MountWindowsPath(`D:\demo-app`); got != "/mnt/d/demo-app" {
+		t.Fatalf("windows mount %s", got)
+	}
 	if got := WindowsSlug(`D:\demo-app`); got != "d-demo-app" {
 		t.Fatalf("windows slug %s", got)
 	}

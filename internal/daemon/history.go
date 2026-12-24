@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,6 +103,23 @@ func PromptCount(sessionID string) (int, error) {
 }
 
 func sqliteLines(dbPath, query string) ([]string, error) {
+	lines, err := sqliteQuery(dbPath, query)
+	if err == nil {
+		return lines, nil
+	}
+	copied, dir, copyErr := snapshotStore(dbPath)
+	if copyErr != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	copiedLines, copiedErr := sqliteQuery(copied, query)
+	if copiedErr != nil {
+		return nil, err
+	}
+	return copiedLines, nil
+}
+
+func sqliteQuery(dbPath, query string) ([]string, error) {
 	bin, err := exec.LookPath("sqlite3")
 	if err != nil {
 		return nil, fmt.Errorf("sqlite3 is required to read daemon sessions")
@@ -118,6 +136,47 @@ func sqliteLines(dbPath, query string) ([]string, error) {
 		}
 	}
 	return lines, nil
+}
+
+// snapshotStore copies a live sqlite database so a mounted Windows store can be read.
+func snapshotStore(dbPath string) (string, string, error) {
+	dir, err := os.MkdirTemp("", "wslbridge-session-*")
+	if err != nil {
+		return "", "", err
+	}
+	dst := filepath.Join(dir, "session.sqlite")
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		src := dbPath + suffix
+		if _, err := os.Stat(src); err != nil {
+			if suffix == "" {
+				os.RemoveAll(dir)
+				return "", "", err
+			}
+			continue
+		}
+		if err := copyFile(src, dst+suffix); err != nil {
+			os.RemoveAll(dir)
+			return "", "", err
+		}
+	}
+	return dst, dir, nil
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	if _, err := io.Copy(out, in); err != nil {
+		return err
+	}
+	return out.Close()
 }
 
 // SessionTitle reads the daemon metadata title for a session.
