@@ -179,13 +179,17 @@ func ParseJSONL(data []byte, sessionID string, modTime, now time.Time) Transcrip
 			lastKind = "turn_ended"
 			status, _ := raw["status"].(string)
 			if status == "error" || status == "aborted" {
-				tr.Status = "error"
 				text := "执行失败"
 				if errText, _ := raw["error"].(string); strings.TrimSpace(errText) != "" {
 					text = strings.TrimSpace(errText)
 				} else if status == "aborted" {
 					text = "已中止"
 				}
+				if ignorableTurnError(text) {
+					tr.Status = "idle"
+					continue
+				}
+				tr.Status = "error"
 				tr.Events = append(tr.Events, Event{
 					ID: id, SessionID: sessionID, Kind: "error",
 					Text: truncate(text, textLimit), At: at,
@@ -575,6 +579,16 @@ func hideSystemPrompt(text string) string {
 		return ""
 	}
 	return text
+}
+
+// ignorableTurnError drops Cursor bookkeeping that the desktop session does not
+// show as a failure, such as an interrupted turn or a newly submitted prompt.
+func ignorableTurnError(text string) bool {
+	switch strings.TrimSpace(text) {
+	case "composer_abort_controller_aborted", "new_message_submitted", "已中止":
+		return true
+	}
+	return false
 }
 
 // DisplayText strips markers Cursor writes into transcripts but does not show

@@ -35,6 +35,7 @@ final class BridgeModel: ObservableObject {
     @Published private(set) var historyTick = 0
     @Published private(set) var loginURL = ""
     @Published private(set) var lastResult = ""
+    @Published private(set) var lastResultSession = ""
     @Published private(set) var updateNote = ""
     @Published private(set) var updateURL: URL?
 
@@ -178,9 +179,17 @@ final class BridgeModel: ObservableObject {
     func sendPrompt(workspaceID: String, sessionID: String?, prompt: String, mode: String, model: String, force: Bool, parameters: [[String: String]] = [], attachments: [PromptAttachment] = []) {
         if let note = unsupported(mode) {
             lastResult = note
+            lastResultSession = sessionID ?? ""
             return
         }
         client.sendPrompt(workspaceID: workspaceID, sessionID: sessionID, prompt: prompt, mode: mode, model: model, force: force, parameters: parameters, attachments: attachments)
+    }
+
+    func showsLastResult(on sessionID: String) -> Bool {
+        if lastResult.isEmpty || lastResult == "模型列表已更新" {
+            return false
+        }
+        return lastResultSession.isEmpty || lastResultSession == sessionID
     }
 
     func unsupported(_ mode: String) -> String? {
@@ -276,6 +285,7 @@ final class BridgeModel: ObservableObject {
             loginURL = state.loginURL
         }
         lastResult = state.lastResult
+        lastResultSession = state.lastResultSession
         if let activeID, state.connected {
             saveCache(activeID, state)
         }

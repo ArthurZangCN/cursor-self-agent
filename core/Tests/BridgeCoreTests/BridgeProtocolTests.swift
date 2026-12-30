@@ -87,9 +87,10 @@ final class BridgeProtocolTests: XCTestCase {
         XCTAssertFalse(waiting.loadedSessions.contains("old"))
 
         try BridgeProtocol.apply(Data("""
-        {"type":"result","ok":false,"detail":"没有这个会话"}
+        {"type":"result","ok":false,"sessionId":"s","detail":"没有这个会话"}
         """.utf8), to: &state)
         XCTAssertEqual(state.lastResult, "没有这个会话")
+        XCTAssertEqual(state.lastResultSession, "s")
     }
 
     func testCommandChoosesCreateOrAppend() throws {

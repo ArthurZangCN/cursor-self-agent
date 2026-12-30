@@ -32,7 +32,7 @@ type Envelope struct {
 }
 
 // Attachment is one photo or file the phone sends with a prompt.
-// Data is standard base64. The node writes it into the workspace.
+// Data is standard base64. The node writes it under the temp directory.
 type Attachment struct {
 	Name string `json:"name"`
 	Mime string `json:"mime,omitempty"`
@@ -67,14 +67,15 @@ type Usage struct {
 }
 
 type Session struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspaceId"`
-	Title       string `json:"title"`
-	Status      string `json:"status"`
-	UpdatedAt   int64  `json:"updatedAt"`
-	Model       string `json:"model,omitempty"`
-	Mode        string `json:"mode,omitempty"`
-	Source      string `json:"source,omitempty"`
+	ID          string      `json:"id"`
+	WorkspaceID string      `json:"workspaceId"`
+	Title       string      `json:"title"`
+	Status      string      `json:"status"`
+	UpdatedAt   int64       `json:"updatedAt"`
+	Model       string      `json:"model,omitempty"`
+	Mode        string      `json:"mode,omitempty"`
+	Source      string      `json:"source,omitempty"`
+	Parameters  []Parameter `json:"parameters,omitempty"`
 }
 
 type Event struct {

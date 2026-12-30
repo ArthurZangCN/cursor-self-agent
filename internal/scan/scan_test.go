@@ -83,6 +83,23 @@ func TestParseJSONL(t *testing.T) {
 	if tr.Status != "running" {
 		t.Fatalf("running status %s", tr.Status)
 	}
+	abort := []byte(`{"role":"user","message":{"content":[{"type":"text","text":"停一下"}]}}` + "\n" +
+		`{"type":"turn_ended","status":"aborted","error":"composer_abort_controller_aborted"}` + "\n")
+	tr = ParseJSONL(abort, "abc", now, now)
+	for _, ev := range tr.Events {
+		if ev.Kind == "error" {
+			t.Fatalf("bookkeeping abort leaked: %+v", tr.Events)
+		}
+	}
+	if tr.Status != "idle" {
+		t.Fatalf("abort status %s", tr.Status)
+	}
+	realFail := []byte(`{"role":"user","message":{"content":[{"type":"text","text":"再试"}]}}` + "\n" +
+		`{"type":"turn_ended","status":"error","error":"provider unavailable"}` + "\n")
+	tr = ParseJSONL(realFail, "abc", now, now)
+	if tr.Status != "error" || len(tr.Events) < 2 || tr.Events[len(tr.Events)-1].Kind != "error" {
+		t.Fatalf("real failure missing: %+v", tr)
+	}
 }
 
 func TestDiscover(t *testing.T) {

@@ -39,7 +39,7 @@ func TestJSONLLineWrapsDaemonContent(t *testing.T) {
 }
 
 func TestAllowedModel(t *testing.T) {
-	if !AllowedModel("grok-4.7") || !AllowedModel("composer-2.5-fast") {
+	if !AllowedModel("grok-4.7") || !AllowedModel("composer-2.5-fast") || !AllowedModel("cursor-grok-4.6-medium") {
 		t.Fatal("grok and composer should be allowed")
 	}
 	if AllowedModel("claude-opus-5") || AllowedModel("gpt-6.2-sol") || AllowedModel("default") {
@@ -62,6 +62,24 @@ func TestHistoryTailIsFasterThanFullDump(t *testing.T) {
 	}
 	if time.Since(start) > 2*time.Second {
 		t.Fatalf("tail history too slow: %s", time.Since(start))
+	}
+}
+
+func TestCatalogModelMapsRuntimeNames(t *testing.T) {
+	id, params := CatalogModel("cursor-grok-4.6-medium")
+	if id != "grok-4.6" || len(params) < 1 || params[0].ID != "effort" || params[0].Value != "medium" {
+		t.Fatalf("4.6 medium: %s %+v", id, params)
+	}
+	id, params = CatalogModel("grok-4.7-high")
+	if id != "grok-4.7" || len(params) < 1 || params[0].Value != "high" {
+		t.Fatalf("4.7 high: %s %+v", id, params)
+	}
+	id, params = CatalogModel("composer-2.5-fast")
+	if id != "composer-2.5" || len(params) != 1 || params[0].Value != "true" {
+		t.Fatalf("composer fast: %s %+v", id, params)
+	}
+	if id, _ := CatalogModel("claude-sonnet-5-6-medium"); id != "" {
+		t.Fatalf("other model leaked: %s", id)
 	}
 }
 

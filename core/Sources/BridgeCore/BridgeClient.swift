@@ -50,7 +50,8 @@ public struct AgentSession: Identifiable, Codable, Hashable, Sendable {
     public var model: String?
     public var mode: String?
     public var source: String?
-    public init(id: String, workspaceId: String, title: String, status: String, updatedAt: Int64, model: String? = nil, mode: String? = nil, source: String? = nil) {
+    public var parameters: [ModelParameter]?
+    public init(id: String, workspaceId: String, title: String, status: String, updatedAt: Int64, model: String? = nil, mode: String? = nil, source: String? = nil, parameters: [ModelParameter]? = nil) {
         self.id = id
         self.workspaceId = workspaceId
         self.title = title
@@ -59,6 +60,7 @@ public struct AgentSession: Identifiable, Codable, Hashable, Sendable {
         self.model = model
         self.mode = mode
         self.source = source
+        self.parameters = parameters
     }
 }
 
@@ -152,6 +154,7 @@ public struct BridgeState: Equatable, Sendable {
     public var loadedSessions: Set<String> = []
     public var moreHistory: Set<String> = []
     public var lastResult = ""
+    public var lastResultSession = ""
     public var pauseReconnect = false
     public var historyTick = 0
     public var loginURL = ""
@@ -335,6 +338,7 @@ public enum BridgeProtocol {
             state.loginURL = inbound.url ?? ""
         case "result":
             state.lastResult = inbound.detail ?? ((inbound.ok == true) ? "已发送" : "失败")
+            state.lastResultSession = inbound.sessionId ?? ""
             state.status = state.lastResult
             state.pauseReconnect = state.lastResult.contains("授权") || state.lastResult.contains("重新登录") || state.lastResult.contains("这台手机")
         default:
@@ -523,11 +527,13 @@ public final class BridgeClient {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else {
             state.lastResult = "请输入内容"
+            state.lastResultSession = sessionID ?? ""
             publish()
             return
         }
         guard task != nil, state.connected else {
             state.lastResult = "还没有连上中继，这条消息没有发出"
+            state.lastResultSession = sessionID ?? ""
             publish()
             return
         }

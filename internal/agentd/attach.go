@@ -16,10 +16,10 @@ const (
 	maxAttachments = 6
 	maxAttachBytes = 10 << 20
 	maxAttachTotal = 18 << 20
-	attachDirName  = ".wslbridge-inbox"
+	attachDirName  = "wslbridge-inbox"
 )
 
-func (e *Engine) preparePrompt(env msg.Envelope, workspaceID string) (string, error) {
+func (e *Engine) preparePrompt(env msg.Envelope) (string, error) {
 	prompt := strings.TrimSpace(env.Prompt)
 	if len(env.Attachments) == 0 {
 		if prompt == "" {
@@ -27,22 +27,22 @@ func (e *Engine) preparePrompt(env msg.Envelope, workspaceID string) (string, er
 		}
 		return prompt, nil
 	}
-	root := e.workspacePath(workspaceID)
-	if root == "" {
-		return "", fmt.Errorf("工作区路径未能还原，附件没有保存")
-	}
-	paths, err := saveAttachments(root, env.Attachments)
+	paths, err := saveAttachments(env.Attachments)
 	if err != nil {
 		return "", err
 	}
 	return withAttachmentNote(prompt, paths), nil
 }
 
-func saveAttachments(workspace string, items []msg.Attachment) ([]string, error) {
+func attachRoot() string {
+	return filepath.Join(os.TempDir(), attachDirName)
+}
+
+func saveAttachments(items []msg.Attachment) ([]string, error) {
 	if len(items) > maxAttachments {
 		return nil, fmt.Errorf("一次最多发送 %d 个附件", maxAttachments)
 	}
-	dir := filepath.Join(workspace, attachDirName)
+	dir := attachRoot()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("附件目录无法创建")
 	}
@@ -62,7 +62,7 @@ func saveAttachments(workspace string, items []msg.Attachment) ([]string, error)
 			return nil, fmt.Errorf("这次附件合计不能超过 18MB")
 		}
 		name := safeAttachName(item.Name, i)
-		path := filepath.Join(dir, stamp+"-"+name)
+		path := filepath.Join(dir, fmt.Sprintf("%s-%d-%s", stamp, i+1, name))
 		if err := os.WriteFile(path, raw, 0o644); err != nil {
 			return nil, fmt.Errorf("附件没有写成文件")
 		}

@@ -112,3 +112,76 @@ func TestHistoryPageKeepsDaemonConclusionAheadOfStaleJSONL(t *testing.T) {
 		t.Fatalf("last event should be the daemon reply, got %s %q", last.Kind, last.Text)
 	}
 }
+
+func TestReorderTurnsPutsToolsBeforeConclusion(t *testing.T) {
+	all := []msg.Event{
+		{ID: "u1", Kind: "user", Text: "查一下"},
+		{ID: "a1", Kind: "assistant", Text: "正在查"},
+		{ID: "t1", Kind: "tool", Text: "Read\nscan.go"},
+		{ID: "th1", Kind: "thought", Text: "先看目录"},
+		{ID: "a2", Kind: "assistant", Text: "查完了"},
+	}
+	got := reorderTurns(all)
+	want := []string{"user", "thought", "tool", "assistant", "assistant"}
+	if len(got) != len(want) {
+		t.Fatalf("len %d", len(got))
+	}
+	for i, kind := range want {
+		if got[i].Kind != kind {
+			t.Fatalf("index %d kind %s want %s: %+v", i, got[i].Kind, kind, got)
+		}
+	}
+	if got[3].Text != "正在查" || got[4].Text != "查完了" {
+		t.Fatalf("assistant order %+v", got)
+	}
+}
+
+func TestHistoryPageOpensOnLatestQuestionWithConclusionLast(t *testing.T) {
+	t.Setenv("GROK_DAEMON_SESSIONS", t.TempDir())
+	dir := t.TempDir()
+	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	folder := filepath.Join(dir, "ws", "agent-transcripts", id)
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var body strings.Builder
+	body.WriteString("{\"role\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"<user_query>上一问</user_query>\"}]}}\n")
+	body.WriteString("{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"上一答\"}]}}\n")
+	body.WriteString("{\"type\":\"turn_ended\",\"status\":\"success\"}\n")
+	body.WriteString("{\"role\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"<user_query>这一问</user_query>\"}]}}\n")
+	body.WriteString("{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"正在查\"},{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"path\":\"scan.go\"}}]}}\n")
+	for i := 0; i < 45; i++ {
+		body.WriteString("{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Grep\",\"input\":{\"pattern\":\"Scan\"}}]}}\n")
+	}
+	body.WriteString("{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"这是结论\"}]}}\n")
+	body.WriteString("{\"type\":\"turn_ended\",\"status\":\"success\"}\n")
+	path := filepath.Join(folder, id+".jsonl")
+	if err := os.WriteFile(path, []byte(body.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New(context.Background(), dir, "cursor-agent", nil)
+	e.sessions[id] = &live{session: msg.Session{ID: id}, path: path, seen: map[string]struct{}{}}
+	events, more, ready := e.HistoryPage(id, "")
+	if !ready || !more || len(events) == 0 {
+		t.Fatalf("ready=%v more=%v events=%d", ready, more, len(events))
+	}
+	if events[0].Kind != "user" || events[0].Text != "这一问" {
+		t.Fatalf("page should open on the latest question, got %+v", events[0])
+	}
+	last := events[len(events)-1]
+	if last.Kind != "assistant" || last.Text != "这是结论" {
+		t.Fatalf("page should end on the conclusion, got %+v", last)
+	}
+	sawTool := false
+	for _, ev := range events[1 : len(events)-1] {
+		if ev.Kind == "tool" {
+			sawTool = true
+		}
+		if ev.Kind == "assistant" && ev.Text == "这是结论" {
+			t.Fatal("conclusion appeared before the end")
+		}
+	}
+	if !sawTool {
+		t.Fatal("tools missing from the latest turn")
+	}
+}

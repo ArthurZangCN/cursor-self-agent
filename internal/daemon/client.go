@@ -20,9 +20,10 @@ import (
 const defaultTimeout = 15 * time.Second
 
 // AllowedModel keeps the phone relay on Grok and Composer only.
+// Grok 4.5 and 4.6 ids from cursor-agent start with cursor-grok-.
 func AllowedModel(id string) bool {
 	id = strings.ToLower(strings.TrimSpace(id))
-	return strings.HasPrefix(id, "grok") || strings.HasPrefix(id, "composer")
+	return strings.HasPrefix(id, "grok") || strings.HasPrefix(id, "cursor-grok") || strings.HasPrefix(id, "composer")
 }
 
 // Sock is the agent-host daemon socket used by the local Grok/Cursor host.
@@ -326,6 +327,25 @@ func (c *Client) ListModels(ctx context.Context) ([]msg.Model, string, error) {
 type SendResult struct {
 	TurnID      string `json:"turnId"`
 	DeliveredAs string `json:"deliveredAs"`
+}
+
+// CreateSession asks the local Cursor session service to open a host-native session.
+// Cursor lists these sessions. The caller supplies the id.
+func (c *Client) CreateSession(ctx context.Context, sessionID string, workspacePaths []string) error {
+	if strings.TrimSpace(sessionID) == "" {
+		return fmt.Errorf("session id missing")
+	}
+	if len(workspacePaths) == 0 {
+		return fmt.Errorf("workspace path missing")
+	}
+	req := map[string]any{
+		"sessionId": sessionID,
+		"sessionOptions": map[string]any{
+			"workspacePaths": workspacePaths,
+		},
+		"local": map[string]any{},
+	}
+	return c.Call(ctx, "CreateSession", req, nil)
 }
 
 func (c *Client) SendMessage(ctx context.Context, sessionID, text, modelID string, params []msg.Parameter) (SendResult, error) {

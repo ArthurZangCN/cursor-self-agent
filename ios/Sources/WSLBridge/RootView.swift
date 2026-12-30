@@ -499,8 +499,17 @@ struct SessionDetail: View {
                 .defaultScrollAnchor(.top)
                 .scrollDismissesKeyboard(.interactively)
                 .onAppear {
-                    modelID = ""
+                    if let saved = session?.model, !saved.isEmpty {
+                        modelID = saved
+                    } else {
+                        modelID = ""
+                    }
                     parameterValues = [:]
+                    if let saved = session?.parameters {
+                        for param in saved where !param.id.isEmpty && !param.value.isEmpty {
+                            parameterValues[param.id] = param.value
+                        }
+                    }
                     model.watch(sessionID)
                     model.refreshModels()
                     scrollToBottom(proxy, animated: false)
@@ -588,7 +597,7 @@ struct SessionDetail: View {
 
     private func composer(running: Bool, proxy: ScrollViewProxy) -> some View {
         VStack(spacing: 6) {
-            if !model.lastResult.isEmpty && model.lastResult != "模型列表已更新" {
+            if model.showsLastResult(on: sessionID) {
                 Text(model.lastResult)
                     .font(Theme.tiny)
                     .foregroundStyle(Theme.muted)

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"wslbridge/internal/msg"
 	"wslbridge/internal/scan"
 )
 
@@ -309,6 +310,95 @@ func jsonlLine(key string, blob []byte) (string, bool) {
 		return "", false
 	}
 	return string(out), true
+}
+
+// LastModel reads the newest assistant modelName from the session store.
+// ListSessions often drops requestedModel after a turn goes idle, so the
+// phone would otherwise treat the next empty model as the machine default.
+func LastModel(sessionID string) (string, []msg.Parameter) {
+	if sessionID == "" || !HasStore(sessionID) {
+		return "", nil
+	}
+	dbPath := filepath.Join(sessionDir(sessionID), "session.sqlite")
+	rows, err := promptBlobs(dbPath, 40)
+	if err != nil {
+		return "", nil
+	}
+	for i := len(rows) - 1; i >= 0; i-- {
+		if name := blobModelName(rows[i].blob); name != "" {
+			return CatalogModel(name)
+		}
+	}
+	return "", nil
+}
+
+func blobModelName(blob []byte) string {
+	var raw any
+	if json.Unmarshal(blob, &raw) != nil {
+		return ""
+	}
+	return findModelName(raw)
+}
+
+func findModelName(v any) string {
+	switch item := v.(type) {
+	case map[string]any:
+		if name, _ := item["modelName"].(string); strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+		for _, child := range item {
+			if name := findModelName(child); name != "" {
+				return name
+			}
+		}
+	case []any:
+		for _, child := range item {
+			if name := findModelName(child); name != "" {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// CatalogModel turns a runtime modelName into the daemon catalog id and parameters.
+func CatalogModel(runtime string) (string, []msg.Parameter) {
+	name := strings.ToLower(strings.TrimSpace(runtime))
+	if name == "" {
+		return "", nil
+	}
+	fast := strings.HasSuffix(name, "-fast")
+	if fast {
+		name = strings.TrimSuffix(name, "-fast")
+	}
+	params := []msg.Parameter{}
+	addFast := func() {
+		if fast {
+			params = append(params, msg.Parameter{ID: "fast", Value: "true"})
+		} else {
+			params = append(params, msg.Parameter{ID: "fast", Value: "false"})
+		}
+	}
+	switch {
+	case name == "composer-2.5":
+		addFast()
+		return "composer-2.5", params
+	case strings.HasPrefix(name, "grok-4.7-"):
+		effort := strings.TrimPrefix(name, "grok-4.7-")
+		if effort == "low" || effort == "medium" || effort == "high" || effort == "xhigh" {
+			params = append(params, msg.Parameter{ID: "reasoning_effort", Value: effort})
+			addFast()
+			return "grok-4.7", params
+		}
+	case strings.HasPrefix(name, "cursor-grok-4.6-"):
+		effort := strings.TrimPrefix(name, "cursor-grok-4.6-")
+		if effort == "low" || effort == "medium" || effort == "high" || effort == "xhigh" {
+			params = append(params, msg.Parameter{ID: "effort", Value: effort})
+			addFast()
+			return "grok-4.6", params
+		}
+	}
+	return "", nil
 }
 
 // HasStore reports whether this session has a daemon sqlite store.

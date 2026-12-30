@@ -3,8 +3,10 @@ package agentd
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -65,6 +67,7 @@ type live struct {
 	hookStatus string
 	hookAt     int64
 	steer      string
+	parameters []msg.Parameter
 }
 
 type item struct {
@@ -90,7 +93,7 @@ func New(ctx context.Context, projects, bin string, searchRoots []string) *Engin
 		sessions:     map[string]*live{},
 		runs:         map[string]context.CancelFunc{},
 		modes:        []string{"agent", "plan", "ask"},
-		cliDetail:    "已有会话通过本机 Cursor 会话服务继续。新建会话仍调用 cursor-agent。",
+		cliDetail:    "已有会话和新建会话都通过本机 Cursor 会话服务处理。",
 	}
 }
 
@@ -300,6 +303,7 @@ func (e *Engine) observeStores() {
 		if item.Title != "" {
 			lv.session.Title = item.Title
 		}
+		needModel := lv.session.Model == ""
 		if item.UpdatedAtMs > 0 {
 			lv.session.UpdatedAt = item.UpdatedAtMs
 		}
@@ -310,6 +314,18 @@ func (e *Engine) observeStores() {
 			lv.session.Status = "idle"
 		}
 		e.mu.Unlock()
+		if needModel {
+			if model, params := daemon.LastModel(item.ID); model != "" {
+				e.mu.Lock()
+				if current := e.sessions[item.ID]; current != nil && current.session.Model == "" {
+					current.session.Model = model
+					if len(current.parameters) == 0 {
+						current.parameters = params
+					}
+				}
+				e.mu.Unlock()
+			}
+		}
 	}
 }
 
@@ -361,8 +377,8 @@ func (e *Engine) overlayDaemon() {
 	if err != nil {
 		return
 	}
+	var missing []string
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	for _, item := range list {
 		lv := e.sessions[item.SessionID]
 		if lv == nil {
@@ -373,6 +389,11 @@ func (e *Engine) overlayDaemon() {
 		}
 		if model := item.ModelID(); model != "" {
 			lv.session.Model = model
+			if params := item.Parameters(); len(params) > 0 {
+				lv.parameters = params
+			}
+		} else if lv.session.Model == "" {
+			missing = append(missing, item.SessionID)
 		}
 		if item.Running() {
 			lv.session.Status = "running"
@@ -382,6 +403,21 @@ func (e *Engine) overlayDaemon() {
 		if ts, err := time.Parse(time.RFC3339Nano, item.UpdatedAt); err == nil {
 			lv.session.UpdatedAt = ts.UnixMilli()
 		}
+	}
+	e.mu.Unlock()
+	for _, id := range missing {
+		model, params := daemon.LastModel(id)
+		if model == "" {
+			continue
+		}
+		e.mu.Lock()
+		if lv := e.sessions[id]; lv != nil && lv.session.Model == "" {
+			lv.session.Model = model
+			if len(lv.parameters) == 0 {
+				lv.parameters = params
+			}
+		}
+		e.mu.Unlock()
 	}
 }
 
@@ -606,7 +642,44 @@ func (e *Engine) append(env msg.Envelope) {
 		e.result(env.RequestID, false, env.SessionID, "没有这个会话")
 		return
 	}
-	prompt, err := e.preparePrompt(env, ws)
+	if strings.TrimSpace(env.Model) == "" {
+		e.mu.Lock()
+		if current := e.sessions[env.SessionID]; current != nil {
+			env.Model = strings.TrimSpace(current.session.Model)
+			if len(env.Parameters) == 0 && len(current.parameters) > 0 {
+				env.Parameters = append([]msg.Parameter(nil), current.parameters...)
+			}
+		}
+		e.mu.Unlock()
+		if env.Model == "" {
+			if model, params := daemon.LastModel(env.SessionID); model != "" {
+				env.Model = model
+				if len(env.Parameters) == 0 {
+					env.Parameters = params
+				}
+				e.mu.Lock()
+				if current := e.sessions[env.SessionID]; current != nil && current.session.Model == "" {
+					current.session.Model = model
+					if len(current.parameters) == 0 {
+						current.parameters = params
+					}
+				}
+				e.mu.Unlock()
+			}
+		}
+	}
+	if len(env.Parameters) == 0 && strings.TrimSpace(env.Model) != "" {
+		e.mu.Lock()
+		if current := e.sessions[env.SessionID]; current != nil && current.session.Model == env.Model && len(current.parameters) > 0 {
+			env.Parameters = append([]msg.Parameter(nil), current.parameters...)
+		}
+		e.mu.Unlock()
+	}
+	if e.windowsSession(env.SessionID, ws) {
+		e.result(env.RequestID, false, env.SessionID, windowsContinueDetail)
+		return
+	}
+	prompt, err := e.preparePrompt(env)
 	if err != nil {
 		e.result(env.RequestID, false, env.SessionID, err.Error())
 		return
@@ -679,8 +752,19 @@ func (e *Engine) sendDaemon(env msg.Envelope) bool {
 			e.mu.Lock()
 			if lv := e.sessions[env.SessionID]; lv != nil {
 				modelID = strings.TrimSpace(lv.session.Model)
+				if len(params) == 0 && len(lv.parameters) > 0 {
+					params = append([]msg.Parameter(nil), lv.parameters...)
+				}
 			}
 			e.mu.Unlock()
+		}
+		if modelID == "" {
+			if model, stored := daemon.LastModel(env.SessionID); model != "" {
+				modelID = model
+				if len(params) == 0 {
+					params = stored
+				}
+			}
 		}
 	}
 	if modelID != "" && !daemon.AllowedModel(modelID) {
@@ -705,6 +789,9 @@ func (e *Engine) sendDaemon(env msg.Envelope) bool {
 		lv.session.Status = "running"
 		if modelID != "" {
 			lv.session.Model = modelID
+		}
+		if len(params) > 0 {
+			lv.parameters = append([]msg.Parameter(nil), params...)
 		}
 	}
 	e.mu.Unlock()
@@ -772,7 +859,11 @@ func (e *Engine) followDaemon(id string) {
 }
 
 func (e *Engine) create(env msg.Envelope) {
-	prompt, err := e.preparePrompt(env, env.WorkspaceID)
+	if e.workspaceHost(env.WorkspaceID) == "windows" {
+		e.result(env.RequestID, false, "", windowsContinueDetail)
+		return
+	}
+	prompt, err := e.preparePrompt(env)
 	if err != nil {
 		e.result(env.RequestID, false, "", err.Error())
 		return
@@ -786,6 +877,49 @@ func (e *Engine) create(env msg.Envelope) {
 		e.result(env.RequestID, false, "", "中继只能使用 Grok 或 Composer 模型")
 		return
 	}
+	paths := e.workspacePaths(env.WorkspaceID)
+	if len(paths) == 0 {
+		e.result(env.RequestID, false, "", "工作区路径未能还原，不能在这里新建会话")
+		return
+	}
+	if daemon.Available() {
+		id, err := newSessionID()
+		if err != nil {
+			e.result(env.RequestID, false, "", "没能生成会话编号")
+			return
+		}
+		ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
+		err = daemon.New().CreateSession(ctx, id, paths)
+		cancel()
+		if err != nil {
+			e.result(env.RequestID, false, "", "没能在 Cursor 里新建会话："+err.Error())
+			return
+		}
+		now := time.Now().UnixMilli()
+		e.mu.Lock()
+		e.sessions[id] = &live{
+			seen: map[string]struct{}{},
+			session: msg.Session{
+				ID: id, WorkspaceID: env.WorkspaceID, Title: truncate(oneLine(prompt), 80),
+				Status: "running", UpdatedAt: now, Model: env.Model, Mode: env.Mode, Source: "ide",
+			},
+			parameters: append([]msg.Parameter(nil), env.Parameters...),
+		}
+		e.rememberLocked(id)
+		e.mu.Unlock()
+		e.add(id, "user", prompt, true)
+		e.emitSnapshot()
+		sendCtx, sendCancel := context.WithTimeout(e.ctx, 20*time.Second)
+		_, err = daemon.New().SendMessage(sendCtx, id, prompt, env.Model, env.Parameters)
+		sendCancel()
+		if err != nil {
+			e.result(env.RequestID, false, id, "会话已建好，但第一条消息没有送进去："+err.Error())
+			return
+		}
+		e.result(env.RequestID, true, id, "已新建会话")
+		go e.followDaemon(id)
+		return
+	}
 	e.mu.Lock()
 	cli := e.cli
 	e.mu.Unlock()
@@ -795,11 +929,7 @@ func (e *Engine) create(env msg.Envelope) {
 			return
 		}
 	}
-	path := e.workspacePath(env.WorkspaceID)
-	if path == "" {
-		e.result(env.RequestID, false, "", "工作区路径未能还原，不能在这里新建会话")
-		return
-	}
+	path := paths[0]
 	id, err := run.CreateChat(e.ctx, e.bin, path)
 	if err != nil {
 		e.noteCLI(err)
@@ -814,6 +944,7 @@ func (e *Engine) create(env msg.Envelope) {
 			ID: id, WorkspaceID: env.WorkspaceID, Title: truncate(oneLine(prompt), 80),
 			Status: "running", UpdatedAt: now, Model: env.Model, Mode: env.Mode, Source: "cli",
 		},
+		parameters: append([]msg.Parameter(nil), env.Parameters...),
 	}
 	e.rememberLocked(id)
 	e.mu.Unlock()
@@ -823,7 +954,20 @@ func (e *Engine) create(env msg.Envelope) {
 	go e.runCLI(id, path, prompt, env.Mode, env.Model, env.Parameters, env.Force)
 }
 
+func newSessionID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	raw[6] = (raw[6] & 0x0f) | 0x40
+	raw[8] = (raw[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:]), nil
+}
+
 func (e *Engine) runCLI(sessionID, workspace, prompt, mode, model string, params []msg.Parameter, force bool) {
+	if e.windowsSession(sessionID, "") {
+		return
+	}
 	ide := e.sessionSource(sessionID) != "cli"
 	if ide {
 		// The phone used to send --force for every message. That auto-approved
@@ -845,6 +989,9 @@ func (e *Engine) runCLI(sessionID, workspace, prompt, mode, model string, params
 		}
 		if mode != "" {
 			lv.session.Mode = mode
+		}
+		if len(params) > 0 {
+			lv.parameters = append([]msg.Parameter(nil), params...)
 		}
 	}
 	e.mu.Unlock()
@@ -1490,7 +1637,14 @@ func (e *Engine) HistoryPage(id, before string) ([]msg.Event, bool, bool) {
 			all = append(all, ev)
 		}
 	}
-	events, hasMore := pageWindow(all, before, 40)
+	all = reorderTurns(all)
+	var events []msg.Event
+	var hasMore bool
+	if before == "" {
+		events, hasMore = latestTurn(all)
+	} else {
+		events, hasMore = pageWindow(all, before, 40)
+	}
 	if truncated && len(all) > 0 && (len(events) == 0 || events[0].ID == all[0].ID) {
 		hasMore = true
 	}
@@ -1519,7 +1673,11 @@ func (e *Engine) daemonHistory(id, before string) ([]msg.Event, bool, error) {
 			events = append(events, msg.Event{ID: ev.ID, SessionID: ev.SessionID, Kind: ev.Kind, Text: ev.Text, At: ev.At})
 		}
 		truncated := total > limit
-		if before == "" || !truncated {
+		if before == "" {
+			if hasUserEvent(events) || !truncated {
+				return events, truncated, nil
+			}
+		} else if !truncated {
 			return events, truncated, nil
 		}
 		if hasEvent(events, before) {
@@ -1626,6 +1784,54 @@ func chatLine(ev msg.Event) bool {
 	return strings.TrimSpace(ev.Text) != ""
 }
 
+// reorderTurns puts thoughts and tools ahead of the replies in the same turn.
+// Transcripts often store a progress sentence before the tool calls, which
+// otherwise leaves the conclusion sitting above a pile of tools.
+func reorderTurns(all []msg.Event) []msg.Event {
+	if len(all) == 0 {
+		return all
+	}
+	out := make([]msg.Event, 0, len(all))
+	i := 0
+	for i < len(all) {
+		if all[i].Kind != "user" {
+			out = append(out, all[i])
+			i++
+			continue
+		}
+		out = append(out, all[i])
+		i++
+		var thoughts, tools, assistants, other []msg.Event
+		for i < len(all) && all[i].Kind != "user" {
+			switch all[i].Kind {
+			case "thought":
+				thoughts = append(thoughts, all[i])
+			case "tool":
+				tools = append(tools, all[i])
+			case "assistant":
+				assistants = append(assistants, all[i])
+			default:
+				other = append(other, all[i])
+			}
+			i++
+		}
+		out = append(out, thoughts...)
+		out = append(out, tools...)
+		out = append(out, assistants...)
+		out = append(out, other...)
+	}
+	return out
+}
+
+func hasUserEvent(events []msg.Event) bool {
+	for _, ev := range events {
+		if ev.Kind == "user" && strings.TrimSpace(ev.Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // latestTurn opens the phone on the newest real question and everything after it.
 // A fixed 40-event tail is mostly tool calls, so the session otherwise opens on
 // collapsed tools with the question left behind "更早".
@@ -1700,6 +1906,14 @@ func (e *Engine) Snapshot() msg.Envelope {
 			continue
 		}
 		session := lv.session
+		if len(lv.parameters) > 0 {
+			session.Parameters = append([]msg.Parameter(nil), lv.parameters...)
+			for i := range session.Parameters {
+				if session.Parameters[i].Name == "" {
+					session.Parameters[i].Name = session.Parameters[i].ID
+				}
+			}
+		}
 		if group, ok := memberGroup[session.WorkspaceID]; ok {
 			session.WorkspaceID = group.ID
 		}
@@ -1846,20 +2060,78 @@ func (e *Engine) workspaceLocked(roots []string) string {
 	return ""
 }
 
-func (e *Engine) workspacePath(id string) string {
+const windowsContinueDetail = "这是 Windows 上的会话，只能在 Windows 里继续，不能改到 WSL 执行。"
+
+func (e *Engine) windowsSession(sessionID, workspaceID string) bool {
+	if e.sessionSource(sessionID) == "windows" {
+		return true
+	}
+	if workspaceID == "" {
+		e.mu.Lock()
+		if lv := e.sessions[sessionID]; lv != nil {
+			workspaceID = lv.session.WorkspaceID
+		}
+		e.mu.Unlock()
+	}
+	return e.workspaceHost(workspaceID) == "windows"
+}
+
+func (e *Engine) workspaceHost(id string) string {
+	if id == "" {
+		return ""
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, group := range e.groups {
 		if group.ID == id {
-			return group.Path
+			return groupHost(group, e.workspaces)
 		}
 	}
 	for _, ws := range e.workspaces {
 		if ws.ID == id {
-			return ws.Path
+			if ws.Host == "windows" {
+				return "windows"
+			}
+			return "wsl"
 		}
 	}
 	return ""
+}
+
+func (e *Engine) workspacePath(id string) string {
+	paths := e.workspacePaths(id)
+	if len(paths) == 0 {
+		return ""
+	}
+	return paths[0]
+}
+
+func (e *Engine) workspacePaths(id string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, group := range e.groups {
+		if group.ID != id {
+			continue
+		}
+		var paths []string
+		for _, folder := range group.Folders {
+			if folder.Path != "" {
+				paths = append(paths, folder.Path)
+			}
+		}
+		if len(paths) > 0 {
+			return paths
+		}
+		if group.Path != "" {
+			return []string{group.Path}
+		}
+	}
+	for _, ws := range e.workspaces {
+		if ws.ID == id && ws.Path != "" {
+			return []string{ws.Path}
+		}
+	}
+	return nil
 }
 
 func (e *Engine) add(id, kind, text string, emit bool) {
